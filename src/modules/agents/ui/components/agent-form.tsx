@@ -1,3 +1,5 @@
+"use client";
+
 import { z } from "zod";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
@@ -11,6 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { GeneratedAvatar } from "@/components/generated-avatar";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Form,
   FormControl,
   FormField,
@@ -20,7 +29,18 @@ import {
 } from "@/components/ui/form";
 
 import { AgentGetOne } from "../../types";
-import { agentsInsertSchema } from "../../schemas";
+import { agentsInsertSchema, AGENT_VOICES } from "../../schemas";
+
+const VOICE_LABELS: Record<(typeof AGENT_VOICES)[number], string> = {
+  alloy: "Alloy — balanced and neutral",
+  ash: "Ash — clear and direct",
+  ballad: "Ballad — warm and expressive",
+  coral: "Coral — friendly and conversational",
+  echo: "Echo — smooth and confident",
+  sage: "Sage — calm and thoughtful",
+  shimmer: "Shimmer — bright and gentle",
+  verse: "Verse — lively and expressive",
+};
 
 interface AgentFormProps {
   onSuccess?: () => void;
@@ -35,31 +55,24 @@ export const AgentForm = ({
 }: AgentFormProps) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  const isEdit = !!initialValues?.id;
 
   const createAgent = useMutation(
     trpc.agents.create.mutationOptions({
       onSuccess: async () => {
         toast.success(isEdit ? "Agent updated!" : "Agent created!");
         queryClient.invalidateQueries(trpc.agents.getMany.queryOptions({}));
-
-        // TODO: Invalidate free tier usage
-
         onSuccess?.();
       },
-      onError: (error) => {
-        toast.error(error.message);
-
-        // TODO: Check uf error is "FORBIDDEN", redirect to "/upgrade"
-      },
+      onError: (error) => toast.error(error.message),
     })
   );
 
   const updateAgent = useMutation(
     trpc.agents.update.mutationOptions({
       onSuccess: async () => {
-        toast.success(isEdit ? "Agent updated!" : "Agent created!");
+        toast.success("Agent updated!");
         queryClient.invalidateQueries(trpc.agents.getMany.queryOptions({}));
-
         if (initialValues?.id) {
           await queryClient.invalidateQueries(
             trpc.agents.getOne.queryOptions({ id: initialValues.id })
@@ -67,11 +80,7 @@ export const AgentForm = ({
         }
         onSuccess?.();
       },
-      onError: (error) => {
-        toast.error(error.message);
-
-        // TODO: Check uf error is "FORBIDDEN", redirect to "/upgrade"
-      },
+      onError: (error) => toast.error(error.message),
     })
   );
 
@@ -80,10 +89,10 @@ export const AgentForm = ({
     defaultValues: {
       name: initialValues?.name ?? "",
       instructions: initialValues?.instructions ?? "",
+      voice: initialValues?.voice ?? "alloy",
     },
   });
 
-  const isEdit = !!initialValues?.id;
   const isPending = createAgent.isPending || updateAgent.isPending;
 
   const onSubmit = (values: z.infer<typeof agentsInsertSchema>) => {
@@ -130,6 +139,30 @@ export const AgentForm = ({
                   placeholder="Describe what this agent should do (e.g., 'You are a math tutor who explains concepts in simple steps.')"
                 />
               </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          name="voice"
+          control={form.control}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Voice persona</FormLabel>
+              <Select onValueChange={field.onChange} value={field.value}>
+                <FormControl>
+                  <SelectTrigger aria-label="Select AI agent voice">
+                    <SelectValue placeholder="Choose a voice" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {AGENT_VOICES.map((voice) => (
+                    <SelectItem key={voice} value={voice}>
+                      {VOICE_LABELS[voice]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <FormMessage />
             </FormItem>
           )}
