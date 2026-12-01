@@ -69,7 +69,23 @@ export const Transcript = ({
       }
     });
 
-    return Array.from(speakers, ([value, label]) => ({ value, label }));
+    const options = Array.from(speakers, ([value, label]) => ({
+      value,
+      label,
+    }));
+    const nameCounts = new Map<string, number>();
+
+    options.forEach(({ label }) => {
+      nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+    });
+
+    return options.map((option) => ({
+      ...option,
+      label:
+        nameCounts.get(option.label)! > 1 && option.value.startsWith("speaker:")
+          ? `${option.label} (${option.value.slice(-6)})`
+          : option.label,
+    }));
   }, [data]);
 
   const filteredData = useMemo(
