@@ -32,7 +32,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
 
   const [updateMeetingDialogOpen, setUpdateMeetingDialogOpen] = useState(false);
 
-  const [RemoveCofirmation, confirmRemove] = useConfirm(
+  const [RemoveConfirmation, confirmRemove] = useConfirm(
     "Are you sure",
     "The following action will remove this meeting"
   );
@@ -67,7 +67,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
 
   return (
     <>
-      <RemoveCofirmation />
+      <RemoveConfirmation />
       <UpdateMeetingDialog
         open={updateMeetingDialogOpen}
         onOpenChange={setUpdateMeetingDialogOpen}
