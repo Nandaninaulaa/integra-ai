@@ -243,6 +243,56 @@ export const meetingsRouter = createTRPCRouter({
 
     return token;
   }),
+  cancel: protectedProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const [existingMeeting] = await db
+        .select({ id: meetings.id, status: meetings.status })
+        .from(meetings)
+        .where(
+          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+        );
+
+      if (!existingMeeting) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Meeting not found",
+        });
+      }
+
+      if (existingMeeting.status !== "upcoming") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            existingMeeting.status === "cancelled"
+              ? "This meeting has already been cancelled"
+              : `This meeting cannot be cancelled because its status is "${existingMeeting.status}"`,
+        });
+      }
+
+      // Include the current status in the update condition so concurrent
+      // starts or cancellations cannot overwrite a newer meeting state.
+      const [cancelledMeeting] = await db
+        .update(meetings)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(meetings.id, input.id),
+            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetings.status, "upcoming")
+          )
+        )
+        .returning();
+
+      if (!cancelledMeeting) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This meeting is no longer upcoming. Refresh and try again.",
+        });
+      }
+
+      return cancelledMeeting;
+    }),
   remove: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

@@ -65,8 +65,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Only process an exact /claim command.
-          if [[ "$COMMENT" != "/claim" ]]; then
+          # Only process an exact /claim command (ignoring case, surrounding
+          # spaces and Windows line endings).
+          CLEAN_COMMENT=$(printf '%s' "$COMMENT" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+          if [[ "$CLEAN_COMMENT" != "/claim" ]]; then
             exit 0
           fi
 
