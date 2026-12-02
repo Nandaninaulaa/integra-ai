@@ -160,3 +160,7 @@ Open your browser at http://localhost:3000.
 - **Post-Meeting Automation:** Stream lifecycle events trigger Inngest processing for transcripts, summaries, and related tasks.
 - **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
 - **Architecture Guide:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.
+
+## 🛠️ Troubleshooting
+
+For common setup and development issues, see the [Troubleshooting & FAQ](docs/troubleshooting-faq.md).
