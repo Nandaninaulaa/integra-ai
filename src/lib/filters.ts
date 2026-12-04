@@ -9,6 +9,26 @@ export interface MeetingsFilterState {
   to: string;
 }
 
+export const hasActiveMeetingsFilters = (
+  filters: Pick<MeetingsFilterState, "search" | "status" | "agentId" | "from" | "to">
+): boolean =>
+  Boolean(
+    filters.search ||
+      filters.status ||
+      filters.agentId ||
+      filters.from ||
+      filters.to
+  );
+
+export const getResetMeetingsFilters = (): Partial<MeetingsFilterState> => ({
+  search: "",
+  status: null,
+  agentId: "",
+  from: "",
+  to: "",
+  page: DEFAULT_PAGE,
+});
+
 export const resolveMeetingsFilterUpdate = (
   oldState: MeetingsFilterState,
   update:

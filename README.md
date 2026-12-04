@@ -159,4 +159,5 @@ Open your browser at http://localhost:3000.
 - **Live AI Agent:** When a meeting starts, the Stream webhook reaches `/api/webhook`. The handler loads the meeting's agent, connects it through `streamVideo.video.connectOpenAi`, and applies its saved instructions with `updateSession`.
 - **Post-Meeting Automation:** Stream lifecycle events trigger Inngest processing for transcripts, summaries, and related tasks.
 - **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
+- **Stream Integration Guide:** See [Stream Video and Chat SDK Integration](docs/stream-integration.md) for credentials, tokens, providers, webhooks, and local setup.
 - **Architecture Guide:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.

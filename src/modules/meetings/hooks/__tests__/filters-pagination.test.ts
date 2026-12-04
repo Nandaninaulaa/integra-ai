@@ -1,13 +1,63 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
 import {
+  getResetMeetingsFilters,
+  hasActiveMeetingsFilters,
   resolveMeetingsFilterUpdate,
   MeetingsFilterState,
   resolveAgentsFilterUpdate,
   AgentsFilterState,
 } from "../../../../lib/filters";
 import { getClampedPage } from "../../../../components/data-pagination";
+import { DEFAULT_PAGE } from "../../../../constants";
 import { MeetingStatus } from "../../types";
+
+describe("Meetings clear filters helpers", () => {
+  const emptyFilters = {
+    search: "",
+    status: null,
+    agentId: "",
+    from: "",
+    to: "",
+  };
+
+  it("hides the clear action when every filter is at its default", () => {
+    assert.strictEqual(hasActiveMeetingsFilters(emptyFilters), false);
+  });
+
+  it("shows the clear action for each supported active filter", () => {
+    assert.strictEqual(hasActiveMeetingsFilters({ ...emptyFilters, search: "planning" }), true);
+    assert.strictEqual(hasActiveMeetingsFilters({ ...emptyFilters, status: MeetingStatus.Completed }), true);
+    assert.strictEqual(hasActiveMeetingsFilters({ ...emptyFilters, agentId: "agent-123" }), true);
+    assert.strictEqual(hasActiveMeetingsFilters({ ...emptyFilters, from: "2026-11-01T00:00:00.000Z" }), true);
+    assert.strictEqual(hasActiveMeetingsFilters({ ...emptyFilters, to: "2026-11-30T23:59:59.999Z" }), true);
+  });
+
+  it("resets every filter and pagination to the default page", () => {
+    assert.deepStrictEqual(getResetMeetingsFilters(), {
+      search: "",
+      status: null,
+      agentId: "",
+      from: "",
+      to: "",
+      page: DEFAULT_PAGE,
+    });
+  });
+
+  it("does not mutate the provided filter state while detecting active filters", () => {
+    const filters = {
+      search: "roadmap",
+      status: MeetingStatus.Active,
+      agentId: "agent-42",
+      from: "",
+      to: "",
+    };
+    const snapshot = { ...filters };
+
+    assert.strictEqual(hasActiveMeetingsFilters(filters), true);
+    assert.deepStrictEqual(filters, snapshot);
+  });
+});
 
 describe("Production filter updater utilities", () => {
   it("Meetings search resets page 3 to page 1", () => {
@@ -211,4 +261,3 @@ describe("DataPagination getClampedPage production utility", () => {
     assert.strictEqual(getClampedPage(0, 5), 1);
   });
 });
-

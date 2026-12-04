@@ -361,7 +361,7 @@ Please keep contributions consistent with the existing codebase.
 - **Follow existing patterns:** inspect nearby components, modules, hooks, and utilities before introducing a new abstraction.
 - **Keep changes focused:** avoid unrelated refactoring, formatting churn, or redesigns outside the issue's scope.
 - **Use TypeScript carefully:** provide meaningful types and avoid `any` unless there is a clear reason.
-- **Build reusable UI:** prefer existing components and design conventions over duplicate implementations.
+- **Build reusable UI:** prefer existing components and design conventions over duplicate implementations. See the [Component Library and Design System](docs/component-library.md) guide for component APIs and styling conventions.
 - **Consider accessibility:** use semantic elements, keyboard support, visible focus states, and accessible labels.
 - **Check responsive layouts:** verify that UI changes work on narrow and wide screens.
 - **Handle errors and loading states:** do not leave users with silent failures or confusing empty screens.

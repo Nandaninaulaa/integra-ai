@@ -14,6 +14,10 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import {
+  getResetMeetingsFilters,
+  hasActiveMeetingsFilters,
+} from "@/lib/filters";
 
 import { StatusFilter } from "./status-filter";
 import { AgentIdFilter } from "./agent-id-filter";
@@ -33,12 +37,7 @@ export const MeetingsListHeader = () => {
         }
       : undefined;
 
-  const isAnyFilterModified =
-    !!filters.status ||
-    !!filters.search ||
-    !!filters.agentId ||
-    !!filters.from ||
-    !!filters.to;
+  const isAnyFilterModified = hasActiveMeetingsFilters(filters);
 
   const onDateRangeChange = (range: DateRange | undefined) => {
     setFilters({
@@ -49,14 +48,7 @@ export const MeetingsListHeader = () => {
   };
 
   const onClearFilters = () => {
-    setFilters({
-      status: null,
-      agentId: "",
-      search: "",
-      from: "",
-      to: "",
-      page: DEFAULT_PAGE,
-    });
+    setFilters(getResetMeetingsFilters());
   };
 
   const dateLabel =
@@ -114,9 +106,15 @@ export const MeetingsListHeader = () => {
               </PopoverContent>
             </Popover>
             {isAnyFilterModified && (
-              <Button variant="outline" onClick={onClearFilters}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onClearFilters}
+                aria-label="Clear all meeting filters"
+              >
                 <XCircleIcon className="size-4" />
-                Clear
+                Clear filters
               </Button>
             )}
           </div>
