@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { z } from "zod";
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -7,7 +8,6 @@ import { FaGithub, FaGoogle } from "react-icons/fa";
 import { useRouter } from "next/navigation";
 import { OctagonAlertIcon } from "lucide-react";
 import Link from "next/link";
-import Image from "next/image";
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -208,14 +208,7 @@ export const SignUpView = () => {
             </form>
           </Form>
           <div className="bg-radial from-sidebar-accent to-sidebar relative hidden md:flex flex-col gap-y-4 items-center justify-center">
-            <Image
-              src="/logo.svg"
-              alt="Integra.AI Logo"
-              width={92}
-              height={92}
-              priority
-              className="h-[92px] w-[92px]"
-            />
+            <Image src="/logo.svg" alt="Integra.AI Logo" width={92} height={92} className="h-[92px] w-[92px]" />
             <p className="text-2xl font-semibold text-white">Integra.AI</p>
           </div>
         </CardContent>
