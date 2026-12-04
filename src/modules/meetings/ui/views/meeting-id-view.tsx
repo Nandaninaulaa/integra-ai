@@ -98,7 +98,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
 
   return (
     <>
-      <RemoveConfirmation />
+      <RemoveCofirmation />
       <CancelConfirmation />
       <UpdateMeetingDialog
         open={updateMeetingDialogOpen}

@@ -49,10 +49,7 @@ export const ChatUI = ({
       if (!token) throw new Error("Chat token was empty");
       return token;
     } catch (error) {
-      console.error(
-        `Stream Chat token generation failed (attempt ${attempt + 1})`,
-        error
-      );
+      console.error("Stream Chat token generation failed", error);
       setInitializationError("We couldn't connect to chat. Please try again.");
       throw error;
     }
