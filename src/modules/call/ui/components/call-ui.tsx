@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { StreamTheme, useCall } from "@stream-io/video-react-sdk";
+﻿"use client";
+
+import { useRef, useState } from "react";
+import { CallingState, StreamTheme, useCall } from "@stream-io/video-react-sdk";
 
 import { CallLobby } from "./call-lobby";
 import { CallActive } from "./call-active";
@@ -12,27 +14,48 @@ interface Props {
 export const CallUI = ({ meetingName }: Props) => {
   const call = useCall();
   const [show, setShow] = useState<"lobby" | "call" | "ended">("lobby");
+  const leaving = useRef(false);
 
   const handleJoin = async () => {
     if (!call) return;
 
     await call.join();
-
     setShow("call");
   };
 
   const handleLeave = async () => {
-    if (!call) return;
+    if (!call || leaving.current) return;
 
-    call.endCall();
-    setShow("ended");
+    leaving.current = true;
+
+    try {
+      if (call.state.callingState !== CallingState.LEFT) {
+        try {
+          await call.endCall();
+        } catch (error) {
+          console.error("Failed to end Stream call:", error);
+        }
+
+        if (call.state.callingState !== CallingState.LEFT) {
+          try {
+            await call.leave();
+          } catch (error) {
+            console.error("Failed to leave Stream call:", error);
+          }
+        }
+      }
+    } finally {
+      setShow("ended");
+    }
   };
 
   return (
     <StreamTheme className="h-full">
-      {show === "lobby" && <CallLobby onJoin={handleJoin}/>}
-      {show === "call" && <CallActive onLeave={handleLeave} meetingName={meetingName} />}
-      {show === "ended" && <CallEnded />}
+      {show === "lobby" && <CallLobby onJoin={handleJoin} />}
+      {show === "call" && (
+        <CallActive onLeave={handleLeave} meetingName={meetingName} />
+      )}
+      {show === "ended" && <CallEnded meetingName={meetingName} />}
     </StreamTheme>
   );
 };

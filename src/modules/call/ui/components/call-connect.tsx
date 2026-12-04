@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { LoaderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -51,7 +51,9 @@ export const CallConnect = ({
     setClient(_client);
 
     return () => {
-      _client.disconnectUser();
+      void _client.disconnectUser().catch((error) => {
+        console.error("Failed to disconnect Stream client:", error);
+      });
       setClient(undefined);
     };
   }, [userId, userName, userImage, generateToken]);
@@ -67,10 +69,11 @@ export const CallConnect = ({
 
     return () => {
       if (_call.state.callingState !== CallingState.LEFT) {
-        _call.leave();
-        _call.endCall();
-        setCall(undefined);
+        void _call.leave().catch((error) => {
+          console.error("Failed to leave Stream call:", error);
+        });
       }
+      setCall(undefined);
     };
   }, [client, meetingId]);
 

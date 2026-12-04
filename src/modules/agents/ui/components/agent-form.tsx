@@ -19,6 +19,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 
+import { AGENT_TEMPLATES } from "../../constants/templates";
 import { AgentGetOne } from "../../types";
 import { agentsInsertSchema } from "../../schemas";
 
@@ -86,6 +87,21 @@ export const AgentForm = ({
   const isEdit = !!initialValues?.id;
   const isPending = createAgent.isPending || updateAgent.isPending;
 
+  const applyTemplate = (templateId: string) => {
+    const template = AGENT_TEMPLATES.find((item) => item.id === templateId);
+
+    if (!template) return;
+
+    form.setValue("name", template.defaultName, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    form.setValue("instructions", template.instructions, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  };
+
   const onSubmit = (values: z.infer<typeof agentsInsertSchema>) => {
     if (isEdit) {
       updateAgent.mutate({ ...values, id: initialValues.id });
@@ -97,6 +113,49 @@ export const AgentForm = ({
   return (
     <Form {...form}>
       <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)}>
+        {!isEdit && (
+          <section className="space-y-3" aria-labelledby="agent-templates-heading">
+            <div className="space-y-1">
+              <h3 id="agent-templates-heading" className="text-sm font-medium">
+                Start with a template
+              </h3>
+              <p className="text-muted-foreground text-xs">
+                Choose a persona to prefill the form. You can customize it before saving.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {AGENT_TEMPLATES.map((template) => {
+                const Icon = template.icon;
+
+                return (
+                  <Button
+                    key={template.id}
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-24 justify-start whitespace-normal p-3 text-left"
+                    onClick={() => applyTemplate(template.id)}
+                    disabled={isPending}
+                    aria-label={`Use ${template.title} template`}
+                  >
+                    <span className="flex w-full items-start gap-3">
+                      <span className="mt-0.5 rounded-md bg-muted p-2">
+                        <Icon className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 space-y-1">
+                        <span className="block text-sm font-medium">
+                          {template.title}
+                        </span>
+                        <span className="block text-muted-foreground text-xs font-normal">
+                          {template.description}
+                        </span>
+                      </span>
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+          </section>
+        )}
         <GeneratedAvatar
           seed={form.watch("name")}
           variant="botttsNeutral"
@@ -128,6 +187,8 @@ export const AgentForm = ({
                 <Textarea
                   {...field}
                   placeholder="Describe what this agent should do (e.g., 'You are a math tutor who explains concepts in simple steps.')"
+                  rows={10}
+                  className="min-h-48 resize-y"
                 />
               </FormControl>
               <FormMessage />
