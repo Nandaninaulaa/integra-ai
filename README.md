@@ -41,8 +41,8 @@ src/
   trpc/         # tRPC initialization, routers, server and browser clients
 ```
 
-For the implemented module layout, request flows, integrations, and diagrams,
-see the **[Project Architecture and Module Layout](docs/architecture.md)** guide.
+For procedure inputs, authorization, return shapes, errors, and client examples,
+see the [tRPC API Reference](docs/trpc-api-reference.md).
 
 ## ⚙️ Environment Variables
 
