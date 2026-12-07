@@ -42,16 +42,21 @@ export const CallActive = ({ onLeave, meetingName }: Props) => {
 
   return (
     <div className="flex flex-col justify-between p-4 h-full text-white">
-      <div className="bg-[#101213] rounded-full p-4 flex items-center gap-4">
+      <div className="bg-[#101213] rounded-full p-4 flex items-center gap-4 min-w-0">
         <button
           type="button"
           onClick={handleNavigation}
           aria-label="Leave meeting and return home"
-          className="flex items-center justify-center p-1 bg-white/10 rounded-full w-fit"
+          className="flex items-center justify-center p-1 bg-white/10 rounded-full w-fit shrink-0"
         >
           <Image src="/logo.svg" width={22} height={22} alt="Logo" />
         </button>
-        <h4 className="text-base">{meetingName}</h4>
+        <h4
+          title={meetingName}
+          className="min-w-0 flex-1 truncate max-w-[200px] sm:max-w-md text-base"
+        >
+          {meetingName}
+        </h4>
       </div>
       <SpeakerLayout />
       <div className="bg-[#101213] rounded-full px-4">

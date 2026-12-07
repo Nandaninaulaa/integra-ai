@@ -20,12 +20,14 @@ interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
   onRowClick?: (row: TData) => void;
+  emptyMessage?: string | null;
 }
 
 export function DataTable<TData, TValue>({
   columns,
   data,
   onRowClick,
+  emptyMessage = "No results.",
 }: DataTableProps<TData, TValue>) {
   const table = useReactTable({
     data,
@@ -68,16 +70,16 @@ export function DataTable<TData, TValue>({
                 ))}
               </TableRow>
             ))
-          ) : (
+          ) : emptyMessage ? (
             <TableRow>
               <TableCell
                 colSpan={table.getAllLeafColumns().length}
                 className="h-19 text-center text-muted-foreground"
               >
-                No results.
+{emptyMessage}
               </TableCell>
             </TableRow>
-          )}
+          ) : null}
         </TableBody>
       </Table>
     </div>

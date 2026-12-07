@@ -10,6 +10,8 @@ Integra.AI is an AI-powered video meeting platform. It combines real-time video 
 - [Before you start](#before-you-start)
 - [Finding an issue](#finding-an-issue)
 - [Set up the project](#set-up-the-project)
+- [Project Architecture and Module Layout](#project-architecture-and-module-layout)
+- [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-setup)
 - [Meeting Event and Summary Processing Lifecycle](#meeting-event-and-summary-processing-lifecycle)
 - [Development guidelines](#development-guidelines)
 - [Working on an issue](#working-on-an-issue)
@@ -139,7 +141,7 @@ npm run dev:webhook
 npx inngest-cli@latest dev
 ```
 
-Only run the webhook command after configuring the ngrok URL as described in the README. You do not need every external integration running to work on an unrelated UI or documentation issue.
+See [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-setup) for ngrok and Stream webhook configuration. You do not need every external integration running to work on an unrelated UI or documentation issue.
 
 ### 5. Database commands
 
@@ -151,6 +153,116 @@ npm run db:studio
 ```
 
 Use database commands only when your assigned task requires them. Be careful to use a development database—not production data.
+
+## Project Architecture and Module Layout
+
+Read the [Project Architecture and Module Layout](docs/architecture.md) guide
+when locating code, adding a feature module, or changing tRPC, authentication,
+database, Stream, webhook, or Inngest behavior. It documents the current source
+structure and end-to-end flows, and distinguishes implemented patterns from
+recommended conventions for new work.
+
+## Stream Webhook & Local Tunneling Setup
+
+The application receives Stream webhooks with HTTP `POST` requests at `/api/webhook`. For local testing, Stream needs a publicly reachable HTTPS address that forwards to the Next.js server on port `3000`.
+
+### Prerequisites
+
+- A Stream account and development application with the Video and/or Chat product enabled for the events you want to test.
+- The ngrok CLI installed and authenticated. Install it using [ngrok's official setup guide](https://ngrok.com/docs/getting-started/).
+- A local `.env.local` created from [`env.example`](env.example), with the values for the paths you plan to exercise:
+
+| Variable | Used for |
+|---|---|
+| `DATABASE_URL` | Looking up and updating meetings and agents. |
+| `NEXT_PUBLIC_STREAM_VIDEO_API_KEY` | Initializing the server-side Stream Video client used by webhook verification and Video operations. |
+| `STREAM_VIDEO_SECRET_KEY` | Initializing that client and verifying webhook signatures. |
+| `OPENAI_API_KEY` | Connecting the live agent on `call.session_started` and generating Ask AI replies for `message.new`. |
+| `NEXT_PUBLIC_STREAM_CHAT_API_KEY` | Initializing the Stream Chat client for `message.new` replies. |
+| `STREAM_CHAT_SECRET_KEY` | Server-side Stream Chat operations for `message.new` replies. |
+
+`message.new` requires the Chat and OpenAI values in addition to the database and Video values. Transcription summary processing also requires the local Inngest development server. Keep server secrets in `.env.local`; never put them in `NEXT_PUBLIC_*` variables or documentation.
+
+`INNGEST_SIGNING_KEY` is also present in `env.example` for Inngest configuration; it is not used to verify Stream webhook signatures. Follow the local Inngest setup for the workflow you are testing.
+
+Authenticate ngrok once with the authtoken from your ngrok account:
+
+```bash
+ngrok config add-authtoken <YOUR_NGROK_AUTHTOKEN>
+```
+
+Do not commit or share the authtoken.
+
+### Starting the local tunnel
+
+Start Next.js in one terminal:
+
+```bash
+npm run dev
+```
+
+In another terminal, run:
+
+```bash
+ngrok http 3000
+```
+
+Copy the `https://...` forwarding address shown by ngrok. It is the public base URL for your local application; use it as the host in the Stream endpoint below.
+
+The repository's `npm run dev:webhook` script runs `node init` and then starts ngrok on port `3000` with an explicit `--url` static-domain option. The script does not start Next.js. Its configured domain is not portable to other ngrok accounts: replace the option's domain in `package.json` with a static domain assigned to your own ngrok account before using that script. Alternatively, use `ngrok http 3000` directly to get the forwarding URL for the current tunnel session.
+
+### Stream Dashboard configuration
+
+In the Stream Dashboard, open your development application and configure its webhook destination under the app's **Webhooks** settings. Set the endpoint to:
+
+```text
+https://<ngrok-domain>/api/webhook
+```
+
+Replace `<ngrok-domain>` with the HTTPS forwarding host from ngrok (without adding a second scheme). Select the events your test needs from the supported list below. The destination must use the same domain that currently forwards to port `3000`.
+
+### Webhook events
+
+The route is implemented in [`src/app/api/webhook/route.ts`](src/app/api/webhook/route.ts). It has branches for these six event names:
+
+| Event | Application behavior |
+|---|---|
+| `call.session_started` | Reads `call.custom.meetingId`. If the meeting is eligible (not completed, active, cancelled, or processing), marks it active, records its start time, loads its agent, connects the agent to the Stream call through OpenAI Realtime, and applies the agent's saved instructions. |
+| `call.session_participant_left` | Gets the meeting ID from `call_cid` and ends the corresponding Stream Video call. |
+| `call.session_ended` | Reads `call.custom.meetingId`; if the meeting is active, changes it to processing and records its end time. |
+| `call.recording_ready` | Stores `call_recording.url` as the meeting's recording URL. |
+| `call.transcription_ready` | Stores `call_transcription.url` and sends Inngest a `meetings/processing` event to start transcript and summary processing. |
+| `message.new` | For a completed meeting's Chat channel, uses the meeting summary, optional transcript context, and recent messages to generate and post an Ask AI reply as the meeting's agent. It does not reply to a message sent by the agent itself. |
+
+All six events named in this guide are currently handled. Other event types have no dispatch branch: after passing the common signature check, they receive the route's `200` `{ "status": "ok" }` response but trigger no application behavior. A success response for an unrecognized event does not mean the event is supported.
+
+### Webhook security and responses
+
+- The route accepts `POST /api/webhook`; it reads the raw body and requires both `x-signature` and `x-api-key` headers.
+- The route does not use Better Auth or require a signed-in user session; its webhook checks are the headers and signature described here.
+- `x-signature` is checked with `streamVideo.verifyWebhook(body, signature)`. The `streamVideo` client is initialized in [`src/lib/stream-video.ts`](src/lib/stream-video.ts) with `NEXT_PUBLIC_STREAM_VIDEO_API_KEY` and the server-side `STREAM_VIDEO_SECRET_KEY`; the latter is the secret used by the SDK for webhook signature verification.
+- The route checks only that `x-api-key` is present. It does **not** compare its value with an environment variable or otherwise validate it.
+- If either header is missing, the route returns HTTP `400`. If signature verification fails, it returns HTTP `401` with `Invalid signature`—not HTTP `400`.
+- JSON parsing failures and event-specific missing required fields also return HTTP `400`. Meeting or agent lookups that fail in the branches that perform them return HTTP `404`.
+- The same Video verifier is used for every event, including `message.new`; the route does not use a separate Chat signature verifier. If Chat webhooks use a secret that produces a signature incompatible with `STREAM_VIDEO_SECRET_KEY`, this route rejects them with HTTP `401`.
+
+### ngrok free versus static domains
+
+A regular free ngrok tunnel can use an ephemeral forwarding URL that changes when the tunnel is restarted. When it changes, update the Stream Dashboard webhook endpoint to the new HTTPS URL and `/api/webhook` path; the old URL no longer forwards to the current tunnel.
+
+The `dev:webhook` script in `package.json` uses ngrok's `--url` option for a static domain. This repository supports that configuration, but the configured domain must be assigned to your ngrok account. Replace the script's domain with your own static domain; do not rely on a domain configured for another developer. With a static domain, the destination can remain unchanged while the tunnel is restarted.
+
+### Troubleshooting
+
+| Symptom / response | What to check |
+|---|---|
+| Invalid signature: HTTP `401` (the route does not return `400` for this case) | Confirm `x-signature` is present and the webhook is signed with the secret corresponding to `STREAM_VIDEO_SECRET_KEY`. For `message.new`, remember that the route also uses the Video verifier rather than a separate Chat verifier. |
+| Missing headers: HTTP `400` | Confirm both `x-signature` and `x-api-key` are included. The route checks the API-key header's presence, not whether its value matches a configured key. |
+| Meeting not found: HTTP `404` | For `call.session_started`, verify `call.custom.meetingId` identifies an eligible meeting. For transcription and Chat events, verify the extracted meeting/channel ID exists in the state those branches require. |
+| ngrok connection failure | Make sure ngrok is installed and authenticated, Next.js is listening on port `3000`, and the tunnel command is still running. |
+| Incorrect webhook URL | Use the current HTTPS forwarding host plus `/api/webhook`, and ensure the dashboard host matches the host in the running tunnel or the `dev:webhook` static-domain option. |
+| Incorrect Stream secrets | Check that `NEXT_PUBLIC_STREAM_VIDEO_API_KEY` and `STREAM_VIDEO_SECRET_KEY` belong to the intended Stream app. A bad signature secret causes verification to fail with HTTP `401`; an `x-api-key` value mismatch is not independently checked by this route. |
+| Events are not reaching the application | Check Stream's webhook delivery status/logs, the subscribed event name, the current ngrok forwarding URL, and that Next.js and ngrok are both running. Only the six listed event types have application behavior. |
 
 ## Meeting Event and Summary Processing Lifecycle
 
@@ -364,7 +476,7 @@ Please keep contributions consistent with the existing codebase.
 - **Follow existing patterns:** inspect nearby components, modules, hooks, and utilities before introducing a new abstraction.
 - **Keep changes focused:** avoid unrelated refactoring, formatting churn, or redesigns outside the issue's scope.
 - **Use TypeScript carefully:** provide meaningful types and avoid `any` unless there is a clear reason.
-- **Build reusable UI:** prefer existing components and design conventions over duplicate implementations.
+- **Build reusable UI:** prefer existing components and design conventions over duplicate implementations. See the [Component Library and Design System](docs/component-library.md) guide for component APIs and styling conventions.
 - **Consider accessibility:** use semantic elements, keyboard support, visible focus states, and accessible labels.
 - **Check responsive layouts:** verify that UI changes work on narrow and wide screens.
 - **Handle errors and loading states:** do not leave users with silent failures or confusing empty screens.
@@ -517,3 +629,49 @@ AI coding tools may be used as assistance, but contributors remain responsible f
 - For sensitive conduct concerns, follow the private reporting guidance in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); do not post private or personal information in a public issue.
 
 Thank you for helping make Integra.AI better!
+
+
+---
+
+## Contribution quality standards
+
+Integra.AI is built and maintained by volunteers. We value quality over quantity. Labels, levels and points recognise real work. They are never the goal, and a merged PR is not guaranteed by opening one.
+
+### What counts as a meaningful contribution
+
+- It fixes a real, reproducible problem, adds a requested feature, improves documentation accurately, or adds useful tests.
+- It is linked to a real issue and stays within that issue's scope.
+- The code builds, you have tested it, and the PR description honestly says how.
+- You understand every line you submit and can explain it during review.
+
+### What we do not accept
+
+- PRs that only change whitespace, line endings, blank lines or formatting, or that reformat unrelated code.
+- PRs whose changes do not match their title or description.
+- PRs or issues opened mainly to collect points, including issues created without a real problem so that you can claim them.
+- Several PRs opened within minutes of each other without testing, or duplicate and overlapping PRs for the same issue.
+- Unverified claims, such as saying that tests or the build pass when you have not run them.
+- Leftover merge markers, pasted branch names, duplicated imports, or generated code you cannot explain.
+- Any attempt to manipulate labels, levels, assignments, CI checks or the review process, or to sabotage the repository.
+
+### Issues
+
+- Search existing issues first, and describe a real problem with steps to reproduce it.
+- Claim one issue at a time and wait for assignment before starting. Maintainers assign in the order people asked.
+- Maintainers may close issues that are duplicates, have no real problem behind them, or were opened to farm points.
+
+### Pull request checklist
+
+- The PR is linked to its issue and changes only what the issue needs.
+- You ran `npm run lint` and `npm run build`. If `main` already has known failures, say which ones are not yours.
+- The description explains what changed and how you tested it, with screenshots for UI changes.
+- You reply to review comments and update the PR when asked.
+
+### Review and consequences
+
+- Maintainers may request changes, ask you to split a PR, change or remove labels and levels, or decline an assignment.
+- PRs with no meaningful change, or that break these standards, may be closed without merging, together with any issue opened only for them.
+- Repeated or deliberate violations may lead to being unassigned, being blocked from the repository, and being reported to the programme organisers.
+- Levels are set by maintainers and are final once a PR is merged.
+
+These standards also apply to AI-assisted work. See the [Code of Conduct](CODE_OF_CONDUCT.md) for the behaviour we expect from everyone.

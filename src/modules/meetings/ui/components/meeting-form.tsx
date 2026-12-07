@@ -53,7 +53,7 @@ export const MeetingForm = ({
   const createMeeting = useMutation(
     trpc.meetings.create.mutationOptions({
       onSuccess: async (data) => {
-        toast.success(isEdit ? "Meeting updated!" : "Meeting created!");
+        toast.success("Meeting created!");
         queryClient.invalidateQueries(trpc.meetings.getMany.queryOptions({}));
 
         // TODO: Invalidate free tier usage
@@ -71,7 +71,7 @@ export const MeetingForm = ({
   const updateMeeting = useMutation(
     trpc.meetings.update.mutationOptions({
       onSuccess: async () => {
-        toast.success(isEdit ? "Agent updated!" : "Agent created!");
+        toast.success("Meeting updated!");
         queryClient.invalidateQueries(trpc.meetings.getMany.queryOptions({}));
 
         if (initialValues?.id) {
