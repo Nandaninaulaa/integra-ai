@@ -626,3 +626,49 @@ AI coding tools may be used as assistance, but contributors remain responsible f
 - For sensitive conduct concerns, follow the private reporting guidance in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); do not post private or personal information in a public issue.
 
 Thank you for helping make Integra.AI better!
+
+
+---
+
+## Contribution quality standards
+
+Integra.AI is built and maintained by volunteers. We value quality over quantity. Labels, levels and points recognise real work. They are never the goal, and a merged PR is not guaranteed by opening one.
+
+### What counts as a meaningful contribution
+
+- It fixes a real, reproducible problem, adds a requested feature, improves documentation accurately, or adds useful tests.
+- It is linked to a real issue and stays within that issue's scope.
+- The code builds, you have tested it, and the PR description honestly says how.
+- You understand every line you submit and can explain it during review.
+
+### What we do not accept
+
+- PRs that only change whitespace, line endings, blank lines or formatting, or that reformat unrelated code.
+- PRs whose changes do not match their title or description.
+- PRs or issues opened mainly to collect points, including issues created without a real problem so that you can claim them.
+- Several PRs opened within minutes of each other without testing, or duplicate and overlapping PRs for the same issue.
+- Unverified claims, such as saying that tests or the build pass when you have not run them.
+- Leftover merge markers, pasted branch names, duplicated imports, or generated code you cannot explain.
+- Any attempt to manipulate labels, levels, assignments, CI checks or the review process, or to sabotage the repository.
+
+### Issues
+
+- Search existing issues first, and describe a real problem with steps to reproduce it.
+- Claim one issue at a time and wait for assignment before starting. Maintainers assign in the order people asked.
+- Maintainers may close issues that are duplicates, have no real problem behind them, or were opened to farm points.
+
+### Pull request checklist
+
+- The PR is linked to its issue and changes only what the issue needs.
+- You ran `npm run lint` and `npm run build`. If `main` already has known failures, say which ones are not yours.
+- The description explains what changed and how you tested it, with screenshots for UI changes.
+- You reply to review comments and update the PR when asked.
+
+### Review and consequences
+
+- Maintainers may request changes, ask you to split a PR, change or remove labels and levels, or decline an assignment.
+- PRs with no meaningful change, or that break these standards, may be closed without merging, together with any issue opened only for them.
+- Repeated or deliberate violations may lead to being unassigned, being blocked from the repository, and being reported to the programme organisers.
+- Levels are set by maintainers and are final once a PR is merged.
+
+These standards also apply to AI-assisted work. See the [Code of Conduct](CODE_OF_CONDUCT.md) for the behaviour we expect from everyone.
