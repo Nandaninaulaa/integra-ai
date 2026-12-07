@@ -196,5 +196,6 @@ For `dev:webhook` to work, configure your own ngrok static domain in the `dev:we
 - **Post-Meeting Automation:** Stream lifecycle events trigger Inngest processing for transcripts, summaries, and related tasks.
 - **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
 - **Stream Integration Guide:** See [Stream Video and Chat SDK Integration](docs/stream-integration.md) for credentials, tokens, providers, webhooks, and local setup.
+- **App Router and Hydration:** See [Next.js App Router Routes and RSC Hydration](docs/app-router-and-hydration.md) for the route map, layout hierarchy, and server/client query hydration patterns.
 - **Architecture Guide:** See [Project Architecture and Module Layout](docs/architecture.md).
 - **Live-agent details:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.
