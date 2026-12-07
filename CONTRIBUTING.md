@@ -580,6 +580,8 @@ Do not mark an issue as complete or claim tests passed unless you have verified 
 
 Run the checks relevant to your contribution before opening or updating a pull request.
 
+See the [Testing Guide](docs/testing-guide.md) for the unit test setup (`node:test`, `node:assert`, and `tsx`), the commands to run the tests, file naming conventions, and how to test code that uses browser APIs or external services.
+
 At minimum, inspect the available scripts:
 
 ```bash
