@@ -112,6 +112,9 @@ Update the placeholders with your own development credentials. Configure only th
 
 Keep `.env.local` private and never commit it. Variables prefixed with `NEXT_PUBLIC_` are exposed to the browser, so never place secrets in them.
 
+If you run into setup, database, dependency, webhook, camera/microphone, OpenAI, or Inngest issues, see the [Troubleshooting & FAQ](docs/troubleshooting-faq.md).
+
+
 Depending on the features you run, the application may require credentials for services such as:
 
 - PostgreSQL / Neon (`DATABASE_URL`)
