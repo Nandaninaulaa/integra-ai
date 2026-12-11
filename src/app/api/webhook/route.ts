@@ -186,12 +186,24 @@ export async function POST(req: NextRequest) {
       .where(and(eq(meetings.id, meetingId), eq(meetings.status, "active")));
   } else if (eventType === "call.transcription_ready") {
     const event = payload as CallTranscriptionReadyEvent;
-    const meetingId = event.call_cid.split(":")[1];
+    const meetingId = event.call_cid?.split(":")[1]?.trim();
+
+    if (!meetingId) {
+      return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
+    }
+
+    const transcriptUrl = event.call_transcription?.url?.trim();
+    if (!transcriptUrl) {
+      return NextResponse.json(
+        { error: "Missing transcript URL" },
+        { status: 400 }
+      );
+    }
 
     const [updatedMeeting] = await db
       .update(meetings)
       .set({
-        transcriptUrl: event.call_transcription.url,
+        transcriptUrl,
       })
       .where(eq(meetings.id, meetingId))
       .returning();
@@ -204,19 +216,36 @@ export async function POST(req: NextRequest) {
       name: "meetings/processing",
       data: {
         meetingId: updatedMeeting.id,
-        transcriptUrl: updatedMeeting.transcriptUrl,
+        transcriptUrl,
       },
     });
   } else if (eventType === "call.recording_ready") {
     const event = payload as CallRecordingReadyEvent;
-    const meetingId = event.call_cid.split(":")[1];
+    const meetingId = event.call_cid?.split(":")[1]?.trim();
 
-    await db
+    if (!meetingId) {
+      return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
+    }
+
+    const recordingUrl = event.call_recording?.url?.trim();
+    if (!recordingUrl) {
+      return NextResponse.json(
+        { error: "Missing recording URL" },
+        { status: 400 }
+      );
+    }
+
+    const [updatedMeeting] = await db
       .update(meetings)
       .set({
-        recordingUrl: event.call_recording.url,
+        recordingUrl,
       })
-      .where(eq(meetings.id, meetingId));
+      .where(eq(meetings.id, meetingId))
+      .returning();
+
+    if (!updatedMeeting) {
+      return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+    }
   } else if (eventType === "message.new") {
     const event = payload as MessageNewEvent;
 
@@ -317,20 +346,25 @@ export async function POST(req: NextRequest) {
         variant: "botttsNeutral",
       });
 
-      streamChat.upsertUser({
-        id: existingAgent.id,
-        name: existingAgent.name,
-        image: avatarUrl,
-      });
-
-      channel.sendMessage({
-        text: GPTResponseText,
-        user: {
+      try {
+        await streamChat.upsertUser({
           id: existingAgent.id,
           name: existingAgent.name,
           image: avatarUrl,
-        },
-      })
+        });
+
+        await channel.sendMessage({
+          text: GPTResponseText,
+          user: {
+            id: existingAgent.id,
+            name: existingAgent.name,
+            image: avatarUrl,
+          },
+        });
+      } catch (error) {
+        console.error("Failed to send Ask AI message via Stream Chat:", error);
+        throw error;
+      }
     }
   }
 
