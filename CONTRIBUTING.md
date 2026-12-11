@@ -13,6 +13,7 @@ Integra.AI is an AI-powered video meeting platform. It combines real-time video 
 - [Project Architecture and Module Layout](#project-architecture-and-module-layout)
 - [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-setup)
 - [Meeting Event and Summary Processing Lifecycle](#meeting-event-and-summary-processing-lifecycle)
+- [Agent templates, avatars, and meeting states](docs/agents-and-meeting-states.md)
 - [Development guidelines](#development-guidelines)
 - [Working on an issue](#working-on-an-issue)
 - [Commit and pull request guidelines](#commit-and-pull-request-guidelines)
