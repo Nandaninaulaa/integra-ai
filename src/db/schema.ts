@@ -98,6 +98,7 @@ export const meetings = pgTable("meetings", {
   recordingUrl: text("recording_url"),
   summary: text("summary"),
   preparationBrief: text("preparation_brief"),
+  preparationRequestId: text("preparation_request_id"),
   preparationContextHash: text("preparation_context_hash"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
