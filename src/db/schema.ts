@@ -58,6 +58,7 @@ export const verification = pgTable("verification", {
 });
 
 export const agents = pgTable("agents", {
+  workspaceId: text("workspace_id").references(() => workspaces.id, { onDelete: "restrict" }),
   id: text("id")
     .primaryKey()
     .$defaultFn(() => nanoid()),
@@ -80,6 +81,7 @@ export const meetingStatus = pgEnum("meeting_status", [
 ]);
 
 export const meetings = pgTable("meetings", {
+  workspaceId: text("workspace_id").references(() => workspaces.id, { onDelete: "restrict" }),
   id: text("id")
     .primaryKey()
     .$defaultFn(() => nanoid()),
