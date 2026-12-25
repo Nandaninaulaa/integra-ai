@@ -6,10 +6,12 @@ import Image from "next/image";
 
 import {
   CallControls,
+  useCall,
   SpeakerLayout,
   useCallStateHooks,
 } from "@stream-io/video-react-sdk";
 
+import { LiveCallChat } from "./live-call-chat";
 import { formatCallDuration } from "../../utils/call-duration";
 
 interface Props {
@@ -43,6 +45,8 @@ export const CallActive = ({
   agentName,
 }: Props) => {
   const router = useRouter();
+  const call = useCall();
+  const [chatOpen, setChatOpen] = useState(false);
   const {
     useParticipants,
     useCallSession,
@@ -188,7 +192,15 @@ export const CallActive = ({
         </div>
       </div>
 
-      <SpeakerLayout />
+      <button type="button" aria-expanded={chatOpen} aria-controls="live-call-chat"
+        onClick={() => setChatOpen((open) => !open)}
+        className="self-end rounded-lg bg-white/10 px-4 py-2">
+        {chatOpen ? "Close chat" : "Open chat"}
+      </button>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+        <div className="min-h-0 min-w-0 flex-1"><SpeakerLayout /></div>
+        {chatOpen && call && <LiveCallChat meetingId={call.id} />}
+      </div>
 
       <div className="rounded-full bg-[#101213] px-4">
         <CallControls onLeave={onLeave} />

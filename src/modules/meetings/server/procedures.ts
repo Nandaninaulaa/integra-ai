@@ -111,6 +111,24 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
+  prepareLiveChat: protectedProcedure
+    .input(z.object({ meetingId: z.string().min(1).max(128) }))
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.auth.user.id;
+      const [meeting] = await db.select({ id: meetings.id, status: meetings.status })
+        .from(meetings)
+        .where(and(eq(meetings.id, input.meetingId), eq(meetings.userId, userId)));
+      if (!meeting) throw new TRPCError({ code: "NOT_FOUND" });
+      if (meeting.status !== "active") throw new TRPCError({ code: "CONFLICT", message: "Meeting is not active" });
+      await streamChat.upsertUser(withRegularStreamRole({ id: userId }));
+      const channelId = "live-" + meeting.id;
+      const channel = streamChat.channel("messaging", channelId, {
+        created_by_id: userId,
+        members: [userId],
+      });
+      await channel.create();
+      return { channelId, token: streamChat.createToken(userId, Math.floor(Date.now() / 1000) + 900) };
+    }),
   generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
     const token = streamChat.createToken(ctx.auth.user.id);
     await streamChat.upsertUser(
