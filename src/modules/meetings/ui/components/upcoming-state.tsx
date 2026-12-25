@@ -36,6 +36,13 @@ export const UpcomingState = ({
           className="items-center text-center"
         />
       </div>
+      <MeetingScheduleDisplay scheduledAt={scheduledAt} />
+      <AddToCalendarButton
+        meetingId={meetingId}
+        meetingName={meetingName}
+        agenda={agenda}
+        scheduledAt={scheduledAt}
+      />
       <div className="flex flex-col-reverse lg:flex-row lg:justify-center items-center gap-2 w-full">
         <Button
           variant="secondary"
