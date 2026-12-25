@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import OpenAI from "openai";
 import { db } from "@/db";
 import { agents, meetings } from "@/db/schema";
-import { boundedContext, contextHash, BRIEF_SYSTEM_PROMPT } from "./brief-context";
+import { boundedContext, contextHash, BRIEF_SYSTEM_PROMPT, withSourceReferences } from "./brief-context";
 
 async function loadContext(id: string, userId: string) {
   const [row] = await db.select({ meeting: meetings, instructions: agents.instructions })
@@ -15,8 +15,10 @@ async function loadContext(id: string, userId: string) {
   const history = await db.select({ id: meetings.id, name: meetings.name, summary: meetings.summary })
     .from(meetings).where(and(eq(meetings.userId, userId), eq(meetings.agentId, row.meeting.agentId), eq(meetings.status, "completed"), ne(meetings.id, id), isNotNull(meetings.summary)))
     .orderBy(desc(meetings.endedAt), desc(meetings.id)).limit(5);
-  const context = boundedContext({ name: row.meeting.name, agenda: row.meeting.agenda, agent: row.instructions, history });
-  return { row, context, hash: contextHash(context) };
+  const originalContext = { name: row.meeting.name, agenda: row.meeting.agenda, agent: row.instructions, history };
+  const context = boundedContext(originalContext);
+  // Fingerprint all authorized source data, including text beyond prompt limits.
+  return { row, context, hash: contextHash(originalContext) };
 }
 
 export async function getPreparationBrief(id: string, userId: string) {
@@ -37,6 +39,7 @@ export async function generatePreparationBrief(id: string, userId: string, force
     const response = await client.chat.completions.create({ model: "gpt-4o-mini", max_completion_tokens: 900, messages: [{ role: "system", content: BRIEF_SYSTEM_PROMPT }, { role: "user", content: JSON.stringify(context) }] });
     brief = response.choices[0]?.message.content?.trim() ?? "";
     if (!brief) throw new Error("Empty brief");
+    brief = withSourceReferences(brief, context);
   } catch {
     throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Unable to generate preparation brief. Please retry." });
   }
