@@ -326,6 +326,44 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       );
     }
 
+    if (channelId.startsWith("live-")) {
+      const meetingId = channelId.slice(5);
+      const [meeting] = await db.select().from(meetings).where(and(
+        eq(meetings.id, meetingId), eq(meetings.status, "active"),
+        eq(meetings.userId, userId)
+      ));
+      // Ignore agent replies, foreign senders and ended meetings.
+      if (!meeting || userId === meeting.agentId) return NextResponse.json({ status: "ok" });
+      const [agent] = await db.select().from(agents).where(and(
+        eq(agents.id, meeting.agentId), eq(agents.userId, meeting.userId)
+      ));
+      if (!agent) return NextResponse.json({ status: "ok" });
+      const response = await openaiClient.chat.completions.create({
+        model: "gpt-4o",
+        max_completion_tokens: 500,
+        messages: [
+          { role: "system", content: buildMeetingAgentInstructions(
+            agent.instructions + "\nAnswer live text questions concisely. Do not claim access to live audio or transcripts.",
+            meeting.name, meeting.agenda
+          ) },
+          { role: "user", content: text.slice(0, 4000) },
+        ],
+      });
+      const reply = response.choices[0]?.message.content;
+      if (!reply) throw new Error("Empty live chat response");
+      const [active] = await db.select({ id: meetings.id }).from(meetings).where(and(
+        eq(meetings.id, meetingId), eq(meetings.status, "active"), eq(meetings.userId, userId)
+      ));
+      if (!active) return NextResponse.json({ status: "ok" });
+      await runEffect("live-chat-user", () => streamChat.upsertUser({
+        id: agent.id, name: agent.name,
+      }));
+      await runEffect("live-chat-reply", () => streamChat.channel("messaging", channelId).sendMessage({
+        text: reply, user: { id: agent.id, name: agent.name },
+      }));
+      return NextResponse.json({ status: "ok" });
+    }
+
     const [existingMeeting] = await db
       .select()
       .from(meetings)
