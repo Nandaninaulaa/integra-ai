@@ -1,6 +1,6 @@
 "use client";
 
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useTRPC } from "@/trpc/client";
 import Link from "next/link";
@@ -14,10 +14,20 @@ interface Props {
 
 export const CallView = ({ meetingId }: Props) => {
   const trpc = useTRPC();
-  const { data } = useSuspenseQuery(
-    trpc.meetings.getOne.queryOptions({ id: meetingId })
+  const { data, isFetching, isError, isFetchedAfterMount } = useQuery(
+    trpc.meetings.getOne.queryOptions({ id: meetingId }, { refetchOnMount: "always", refetchOnWindowFocus: "always", staleTime: 0 })
   );
 
+  if (isFetching || !isFetchedAfterMount || !data || isError) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-zinc-950 p-4 text-white">
+        <section role="status">
+          <p>{isError ? "Unable to verify meeting status." : "Checking meeting status…"}</p>
+          <Link href="/meetings">Back to meetings</Link>
+        </section>
+      </main>
+    );
+  }
   const blockedState = getBlockedMeetingState(data.status);
 
   if (blockedState) {
