@@ -6,13 +6,18 @@ import Image from "next/image";
 
 import {
   CallControls,
-  useCall,
   SpeakerLayout,
+  useCall,
   useCallStateHooks,
 } from "@stream-io/video-react-sdk";
 
-import { LiveCallChat } from "./live-call-chat";
 import { formatCallDuration } from "../../utils/call-duration";
+import {
+  isNewLiveCaption,
+  type LiveCaption,
+} from "../../utils/live-captions";
+import { LiveCallChat } from "./live-call-chat";
+import { LiveCaptionsPanel } from "./live-captions-panel";
 
 interface Props {
   onLeave: () => Promise<void>;
@@ -46,7 +51,6 @@ export const CallActive = ({
 }: Props) => {
   const router = useRouter();
   const call = useCall();
-  const [chatOpen, setChatOpen] = useState(false);
   const {
     useParticipants,
     useCallSession,
@@ -59,7 +63,50 @@ export const CallActive = ({
   const isRecording = useIsCallRecordingInProgress();
   const isTranscribing = useIsCallTranscribingInProgress();
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [captionsOpen, setCaptionsOpen] = useState(false);
+  const [captions, setCaptions] = useState<LiveCaption[]>([]);
+  const seenCaptionKeys = useRef(new Set<string>());
   const mountedAt = useRef(Date.now());
+
+  useEffect(() => {
+    seenCaptionKeys.current.clear();
+    setCaptions([]);
+    if (!call) return;
+
+    let subscribed = true;
+    const unsubscribe = call.on("call.closed_caption", (event) => {
+      if (!subscribed) return;
+
+      const { closed_caption: caption } = event;
+      const speakerId =
+        typeof caption.speaker_id === "string" ? caption.speaker_id : "";
+      const startTime =
+        typeof caption.start_time === "string" ? caption.start_time : "";
+      const endTime =
+        typeof caption.end_time === "string" ? caption.end_time : "";
+      const text = typeof caption.text === "string" ? caption.text : "";
+      const liveCaption: LiveCaption = {
+        speakerId,
+        speakerName:
+          caption.user?.name?.trim() ||
+          (speakerId.trim()
+            ? `Speaker ${speakerId}`
+            : "Unknown speaker"),
+        startTime,
+        endTime,
+        text,
+      };
+
+      if (!isNewLiveCaption(seenCaptionKeys.current, liveCaption)) return;
+      setCaptions((current) => [...current, liveCaption]);
+    });
+
+    return () => {
+      subscribed = false;
+      unsubscribe();
+    };
+  }, [call]);
 
   useEffect(() => {
     const sessionStartedAt = session?.started_at
@@ -117,7 +164,7 @@ export const CallActive = ({
   };
 
   return (
-    <div className="flex h-full flex-col justify-between gap-3 p-3 text-white sm:gap-4 sm:p-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 p-3 text-white sm:gap-4 sm:p-4">
       <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-2xl bg-[#101213] p-3 sm:gap-4 sm:rounded-full sm:p-4">
         <button
           type="button"
@@ -181,6 +228,29 @@ export const CallActive = ({
               {agentName}: {agentStatus}
             </span>
           </StatusBadge>
+          <button
+            type="button"
+            aria-expanded={captionsOpen}
+            aria-controls={captionsOpen ? "live-captions-panel" : undefined}
+            aria-pressed={captionsOpen}
+            onClick={() => { setCaptionsOpen((open) => !open); setChatOpen(false); }}
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              captionsOpen
+                ? "border-sky-300/40 bg-sky-400/20 text-sky-100"
+                : "border-white/10 bg-white/5 text-white/90 hover:bg-white/10"
+            }`}
+          >
+            Captions
+          </button>
+          <button
+            type="button"
+            aria-expanded={chatOpen}
+            aria-controls={chatOpen ? "live-call-chat" : undefined}
+            onClick={() => { setChatOpen((open) => !open); setCaptionsOpen(false); }}
+            className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium focus-visible:ring-2 focus-visible:ring-white/70"
+          >
+            {chatOpen ? "Close chat" : "Chat"}
+          </button>
           <span
             className="sr-only"
             role="status"
@@ -192,17 +262,20 @@ export const CallActive = ({
         </div>
       </div>
 
-      <button type="button" aria-expanded={chatOpen} aria-controls="live-call-chat"
-        onClick={() => setChatOpen((open) => !open)}
-        className="self-end rounded-lg bg-white/10 px-4 py-2">
-        {chatOpen ? "Close chat" : "Open chat"}
-      </button>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
-        <div className="min-h-0 min-w-0 flex-1"><SpeakerLayout /></div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row">
+        <div className="min-h-0 min-w-0 flex-1">
+          <SpeakerLayout />
+        </div>
         {chatOpen && call && <LiveCallChat meetingId={call.id} />}
+        {captionsOpen && (
+          <LiveCaptionsPanel
+            captions={captions}
+            onClear={() => setCaptions([])}
+          />
+        )}
       </div>
 
-      <div className="rounded-full bg-[#101213] px-4">
+      <div className="shrink-0 rounded-full bg-[#101213] px-4">
         <CallControls onLeave={onLeave} />
       </div>
     </div>
