@@ -116,8 +116,9 @@ export const meetingTasksRouter = createTRPCRouter({
   accept: workspaceProcedure("manage").input(taskInput.pick({
     title: true, description: true, priority: true, dueAt: true, assigneeId: true,
   }).extend({ suggestionId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
-    const actor = ctx.workspace.ownerUserId;
-    if (!canAssignToSelf(ctx.auth.user.id, input.assigneeId)) throw new TRPCError({ code: "FORBIDDEN" });
+    const ownerId = ctx.workspace.ownerUserId;
+    const actorId = ctx.auth.user.id;
+    if (!canAssignToSelf(actorId, input.assigneeId)) throw new TRPCError({ code: "FORBIDDEN" });
     const [suggestion] = await db.select({ id: meetingTaskSuggestions.id }).from(meetingTaskSuggestions)
       .innerJoin(meetings, eq(meetings.id, meetingTaskSuggestions.meetingId))
       .where(and(eq(meetingTaskSuggestions.id, input.suggestionId), eq(meetingTaskSuggestions.ownerId, ctx.workspace.ownerUserId), inArray(meetingTaskSuggestions.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
@@ -125,7 +126,7 @@ export const meetingTasksRouter = createTRPCRouter({
     if (!suggestion) throw new TRPCError({ code: "NOT_FOUND" });
     let createdId: string | undefined;
     try {
-      const result = await db.execute(sql<{ id: string }>`SELECT accept_meeting_task_suggestion(${input.suggestionId}, ${actor}, ${input.title}, ${input.description ?? null}, ${input.priority}, ${input.dueAt ? new Date(input.dueAt) : null}, ${input.assigneeId ?? null}) AS id`);
+      const result = await db.execute(sql<{ id: string }>`SELECT accept_meeting_task_suggestion(${input.suggestionId}, ${ctx.workspace.id}, ${ownerId}, ${actorId}, ${input.title}, ${input.description ?? null}, ${input.priority}, ${input.dueAt ? new Date(input.dueAt) : null}, ${input.assigneeId ?? null}) AS id`);
       createdId = typeof result.rows[0]?.id === "string" ? result.rows[0].id : undefined;
     } catch {
       throw new TRPCError({ code: "CONFLICT", message: "Suggestion already resolved or not saved." });
