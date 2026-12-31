@@ -5,7 +5,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { db } from "@/db";
 import { user, workspaces, workspaceMembers } from "@/db/schema";
-import { createTRPCRouter, protectedProcedure, workspaceProcedure } from "@/trpc/init";
+import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { ensurePersonalWorkspace, personalWorkspaceId, requireWorkspacePermission, WORKSPACE_COOKIE } from "./access";
 import { canChangeMember } from "./permissions";
 
