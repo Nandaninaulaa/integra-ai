@@ -879,7 +879,7 @@ export const retentionRouter = createTRPCRouter({
 
         await db.insert(meetingDeletionAudit).values({
           userId,
-          actorId: userId,
+          actorId: ctx.auth.user.id,
           meetingId: null,
           targetMeetingId: null,
           targetMeetingName: null,
