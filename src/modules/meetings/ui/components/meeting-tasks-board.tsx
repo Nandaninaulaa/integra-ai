@@ -31,7 +31,8 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
   const [description, setDescription] = useState(item.description ?? "");
   const [priority, setPriority] = useState<Priority>(item.priority);
   const [due, setDue] = useState(dueInput(item.dueAt));
-  const [assignee, setAssignee] = useState(Boolean(item.assigneeId));
+  const initialAssignee = Boolean(item.assigneeId);
+  const [assignee, setAssignee] = useState(initialAssignee);
   const [history, setHistory] = useState(false);
   const audit = useQuery({ ...trpc.tasks.history.queryOptions({ id: item.id }), enabled: history });
   const mutation = useMutation(trpc.tasks.edit.mutationOptions({
@@ -43,7 +44,10 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
   }));
   const save = () => mutation.mutate({
     id: item.id, title, description: description || null, priority,
-    dueAt: dateIso(due), assigneeId: assignee && userId ? userId : null,
+    dueAt: dateIso(due),
+    ...(assignee !== initialAssignee
+      ? { assigneeId: assignee && userId ? userId : null }
+      : {}),
   });
   return <article className="rounded-lg border p-3 space-y-2 bg-white">
     <div className="flex flex-wrap items-center justify-between gap-2">
