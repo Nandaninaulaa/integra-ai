@@ -38,35 +38,40 @@ export const workspacesRouter = createTRPCRouter({
     });
     return { id };
   }),
-  members: workspaceProcedure("members").query(async ({ ctx }) => db.select({
-    userId: user.id, name: user.name, email: user.email, role: workspaceMembers.role,
-  }).from(workspaceMembers).innerJoin(user, eq(user.id, workspaceMembers.userId))
-    .where(eq(workspaceMembers.workspaceId, ctx.workspace.id))),
-  setMember: workspaceProcedure("members").input(z.object({
+  members: protectedProcedure.input(z.object({ workspaceId: z.string().min(1).max(200) })).query(async ({ ctx, input }) => {
+    const workspace = await requireWorkspacePermission(ctx.auth.user.id, input.workspaceId, "members");
+    return db.select({
+      userId: user.id, name: user.name, email: user.email, role: workspaceMembers.role,
+    }).from(workspaceMembers).innerJoin(user, eq(user.id, workspaceMembers.userId))
+      .where(eq(workspaceMembers.workspaceId, workspace.id));
+  }),
+  setMember: protectedProcedure.input(z.object({
+    workspaceId: z.string().min(1).max(200),
     email: z.string().trim().email().max(254), role: z.enum(["admin", "member", "viewer"]),
   })).mutation(async ({ ctx, input }) => {
-    if (ctx.workspace.personalUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Personal workspaces cannot be shared" });
+    const workspace = await requireWorkspacePermission(ctx.auth.user.id, input.workspaceId, "members");
+    if (workspace.personalUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Personal workspaces cannot be shared" });
     return db.transaction(async tx => {
-      // Serialize all membership changes within the workspace, then recheck actor role.
-      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id)).for("update");
-      const [actor] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ctx.workspace.id), eq(workspaceMembers.userId, ctx.auth.user.id)));
+      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, workspace.id)).for("update");
+      const [actor] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, ctx.auth.user.id)));
       const [target] = await tx.select({ id: user.id }).from(user).where(and(eq(user.email, input.email), eq(user.emailVerified, true)));
       if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Verified account not found" });
-      const [current] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ctx.workspace.id), eq(workspaceMembers.userId, target.id)));
-      if (!canChangeMember(actor?.role, current?.role, input.role) || target.id === ctx.workspace.ownerUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Cannot change this role" });
-      await tx.insert(workspaceMembers).values({ workspaceId: ctx.workspace.id, userId: target.id, role: input.role })
+      const [current] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, target.id)));
+      if (!canChangeMember(actor?.role, current?.role, input.role) || target.id === workspace.ownerUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Cannot change this role" });
+      await tx.insert(workspaceMembers).values({ workspaceId: workspace.id, userId: target.id, role: input.role })
         .onConflictDoUpdate({ target: [workspaceMembers.workspaceId, workspaceMembers.userId], set: { role: input.role } });
       return { ok: true };
     });
   }),
-  removeMember: workspaceProcedure("members").input(z.object({ userId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
-    if (ctx.workspace.personalUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Personal membership cannot change" });
+  removeMember: protectedProcedure.input(z.object({ workspaceId: z.string().min(1).max(200), userId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
+    const workspace = await requireWorkspacePermission(ctx.auth.user.id, input.workspaceId, "members");
+    if (workspace.personalUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Personal membership cannot change" });
     return db.transaction(async tx => {
-      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id)).for("update");
-      const [actor] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ctx.workspace.id), eq(workspaceMembers.userId, ctx.auth.user.id)));
-      const [target] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ctx.workspace.id), eq(workspaceMembers.userId, input.userId)));
-      if (!target || !canChangeMember(actor?.role, target.role, null) || input.userId === ctx.workspace.ownerUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Cannot remove this member" });
-      await tx.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ctx.workspace.id), eq(workspaceMembers.userId, input.userId)));
+      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, workspace.id)).for("update");
+      const [actor] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, ctx.auth.user.id)));
+      const [target] = await tx.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)));
+      if (!target || !canChangeMember(actor?.role, target.role, null) || input.userId === workspace.ownerUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Cannot remove this member" });
+      await tx.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)));
       return { ok: true };
     });
   }),
