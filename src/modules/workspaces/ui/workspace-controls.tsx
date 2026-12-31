@@ -34,11 +34,12 @@ export function WorkspaceSettings() {
   const workspace = useQuery(trpc.workspaces.list.queryOptions());
   const selected = workspace.data?.items.find(w => w.id === workspace.data?.selected);
   const canManage = !!selected && !selected.personalUserId && hasWorkspacePermission(selected.role, "members");
-  const members = useQuery(trpc.workspaces.members.queryOptions(undefined, { enabled: canManage }));
+  const workspaceId = selected?.id ?? "";
+  const members = useQuery(trpc.workspaces.members.queryOptions({ workspaceId }, { enabled: canManage }));
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "member" | "viewer">("member");
-  const refresh = () => queryClient.invalidateQueries(trpc.workspaces.members.queryOptions());
+  const refresh = () => queryClient.invalidateQueries(trpc.workspaces.members.queryOptions({ workspaceId }));
   const create = useMutation(trpc.workspaces.create.mutationOptions({ onSuccess: () => {
     setName(""); void queryClient.invalidateQueries(trpc.workspaces.list.queryOptions());
   } }));
@@ -59,7 +60,7 @@ export function WorkspaceSettings() {
       {canManage && (
         <>
           <h3 className="font-medium">Members of {selected.name}</h3>
-          <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); add.mutate({ email, role }); }}>
+          <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); add.mutate({ workspaceId, email, role }); }}>
             <Input aria-label="Verified member email" type="email" required placeholder="Member email" value={email} onChange={event => setEmail(event.target.value)} className="flex-1" />
             <select aria-label="Member role" className="rounded border bg-background px-2" value={role}
               onChange={event => setRole(event.target.value as typeof role)}>
@@ -73,7 +74,7 @@ export function WorkspaceSettings() {
           <ul className="divide-y">
             {members.data?.map(member => <li key={member.userId} className="flex items-center justify-between gap-2 py-2">
               <div className="min-w-0"><p className="font-medium truncate">{member.name}</p><p className="text-xs text-muted-foreground truncate">{member.email} · {member.role}</p></div>
-              {canChangeMember(selected.role, member.role, null) && <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate({ userId: member.userId })}>Remove</Button>}
+              {canChangeMember(selected.role, member.role, null) && <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate({ workspaceId, userId: member.userId })}>Remove</Button>}
             </li>)}
           </ul>
         </>
