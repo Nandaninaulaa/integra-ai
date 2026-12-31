@@ -1,3 +1,4 @@
+import { requireMeetingPermission } from "@/modules/workspaces/server/access";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, inArray, or, sql } from "drizzle-orm";
@@ -23,7 +24,7 @@ import {
 } from "@/modules/meetings/server/fetch-transcript";
 import { redactMeetingMediaFields } from "@/modules/meetings/server/media-access";
 import { issueSignedMediaUrl } from "@/modules/meetings/server/media-access-service";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, protectedProcedure, workspaceProcedure } from "@/trpc/init";
 
 import {
   deletionRequestIdSchema,
@@ -173,10 +174,10 @@ export const retentionRouter = createTRPCRouter({
       return saved;
     }),
 
-  setLegalHold: protectedProcedure
+  setLegalHold: workspaceProcedure("manage")
     .input(setLegalHoldSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
       const now = new Date();
       const trimmedReason = input.reason?.trim() || null;
 
@@ -186,7 +187,7 @@ export const retentionRouter = createTRPCRouter({
           legalHoldReason: meetings.legalHoldReason,
         })
         .from(meetings)
-        .where(and(eq(meetings.id, input.meetingId), eq(meetings.userId, userId)));
+        .where(and(eq(meetings.id, input.meetingId), eq(meetings.workspaceId, ctx.workspace.id)));
 
       if (!existing) {
         throw new TRPCError({
@@ -203,7 +204,7 @@ export const retentionRouter = createTRPCRouter({
           legalHoldSetAt: input.legalHold ? now : null,
           updatedAt: now,
         })
-        .where(and(eq(meetings.id, input.meetingId), eq(meetings.userId, userId)))
+        .where(and(eq(meetings.id, input.meetingId), eq(meetings.workspaceId, ctx.workspace.id)))
         .returning();
 
       if (!updated) {
@@ -215,7 +216,7 @@ export const retentionRouter = createTRPCRouter({
 
       await db.insert(meetingDeletionAudit).values({
         userId,
-        actorId: userId,
+        actorId: ctx.auth.user.id,
         meetingId: updated.id,
         targetMeetingId: updated.id,
         targetMeetingName: updated.name,
@@ -234,10 +235,11 @@ export const retentionRouter = createTRPCRouter({
       return redactMeetingMediaFields(updated);
     }),
 
-  requestExport: protectedProcedure
+  requestExport: workspaceProcedure("export")
     .input(requestExportSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
+      await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, input.meetingId, "export");
       const piiRedactionEnabled = await getPiiRedactionEnabledForUser(userId);
 
       const result = await createAndExecuteMeetingExport(
@@ -268,7 +270,7 @@ export const retentionRouter = createTRPCRouter({
               .where(
                 and(
                   eq(meetingExportRequests.id, id),
-                  eq(meetingExportRequests.userId, ownerId)
+                  eq(meetingExportRequests.userId, ownerId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
                 )
               );
             return (row as ExportRequestRecord | undefined) ?? null;
@@ -283,7 +285,7 @@ export const retentionRouter = createTRPCRouter({
               .where(
                 and(
                   eq(meetingExportRequests.id, id),
-                  eq(meetingExportRequests.userId, ownerId)
+                  eq(meetingExportRequests.userId, ownerId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
                 )
               )
               .returning();
@@ -307,7 +309,7 @@ export const retentionRouter = createTRPCRouter({
                 eq(meetingAccessPolicies.meetingId, meetings.id)
               )
               .where(
-                and(eq(meetings.id, meetingId), eq(meetings.userId, ownerId))
+                and(eq(meetings.id, meetingId), eq(meetings.workspaceId, ctx.workspace.id))
               );
 
             if (!row) {
@@ -364,7 +366,7 @@ export const retentionRouter = createTRPCRouter({
             try {
               const signed = await issueSignedMediaUrl({
                 meetingId: meeting.id,
-                actorUserId: userId,
+                actorUserId: ctx.auth.user.id,
                 asset: "recording",
                 download: true,
               });
@@ -415,7 +417,7 @@ export const retentionRouter = createTRPCRouter({
           async appendAudit(entry) {
             await db.insert(meetingDeletionAudit).values({
               userId: entry.userId,
-              actorId: entry.actorId,
+              actorId: ctx.auth.user.id,
               meetingId: entry.meetingId,
               targetMeetingId: entry.targetMeetingId,
               targetMeetingName: entry.targetMeetingName,
@@ -450,10 +452,10 @@ export const retentionRouter = createTRPCRouter({
       return result;
     }),
 
-  cancelExport: protectedProcedure
+  cancelExport: workspaceProcedure("export")
     .input(exportRequestIdSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
       const result = await cancelMeetingExportRequest(
         {
           async getRequest(id, ownerId) {
@@ -463,7 +465,7 @@ export const retentionRouter = createTRPCRouter({
               .where(
                 and(
                   eq(meetingExportRequests.id, id),
-                  eq(meetingExportRequests.userId, ownerId)
+                  eq(meetingExportRequests.userId, ownerId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
                 )
               );
             return (row as ExportRequestRecord | undefined) ?? null;
@@ -478,7 +480,7 @@ export const retentionRouter = createTRPCRouter({
               .where(
                 and(
                   eq(meetingExportRequests.id, id),
-                  eq(meetingExportRequests.userId, ownerId)
+                  eq(meetingExportRequests.userId, ownerId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
                 )
               )
               .returning();
@@ -493,7 +495,7 @@ export const retentionRouter = createTRPCRouter({
           async appendAudit(entry) {
             await db.insert(meetingDeletionAudit).values({
               userId: entry.userId,
-              actorId: entry.actorId,
+              actorId: ctx.auth.user.id,
               meetingId: entry.meetingId,
               targetMeetingId: entry.targetMeetingId,
               targetMeetingName: entry.targetMeetingName,
@@ -523,7 +525,7 @@ export const retentionRouter = createTRPCRouter({
       return result.request;
     }),
 
-  listExports: protectedProcedure
+  listExports: workspaceProcedure("export")
     .input(z.object({ meetingId: z.string().optional() }).default({}))
     .query(async ({ ctx, input }) => {
       return db
@@ -531,7 +533,7 @@ export const retentionRouter = createTRPCRouter({
         .from(meetingExportRequests)
         .where(
           and(
-            eq(meetingExportRequests.userId, ctx.auth.user.id),
+            eq(meetingExportRequests.userId, ctx.workspace.ownerUserId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
             input.meetingId
               ? eq(meetingExportRequests.targetMeetingId, input.meetingId)
               : undefined
@@ -541,13 +543,13 @@ export const retentionRouter = createTRPCRouter({
         .limit(50);
     }),
 
-  requestDeletion: protectedProcedure
+  requestDeletion: workspaceProcedure("delete")
     .input(requestDeletionSchema)
     .mutation(async ({ ctx, input }) => {
       const { request } = await requestManualMeetingDeletion(
-        createDrizzleManualDeletionDeps(),
+        createDrizzleManualDeletionDeps(ctx.workspace.id),
         {
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           meetingId: input.meetingId,
           scope: input.scope,
           reason: input.reason,
@@ -561,10 +563,10 @@ export const retentionRouter = createTRPCRouter({
       return request;
     }),
 
-  retryDeletion: protectedProcedure
+  retryDeletion: workspaceProcedure("delete")
     .input(deletionRequestIdSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
       const store = createDrizzleDeletionStore();
       const existing = await store.getDeletionRequest(input.id, userId);
 
@@ -575,6 +577,7 @@ export const retentionRouter = createTRPCRouter({
         });
       }
 
+      await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, existing.targetMeetingId, "delete");
       if (!canRetryDeletionStatus(existing.status)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -584,7 +587,7 @@ export const retentionRouter = createTRPCRouter({
 
       await store.appendAuditLog({
         userId,
-        actorId: userId,
+        actorId: ctx.auth.user.id,
         meetingId: existing.meetingId,
         targetMeetingId: existing.targetMeetingId,
         targetMeetingName: existing.targetMeetingName,
@@ -605,17 +608,20 @@ export const retentionRouter = createTRPCRouter({
         {
           requestId: existing.id,
           userId,
-          actorId: userId,
+          actorId: ctx.auth.user.id,
         }
       );
 
       return (result.request ?? existing) as DeletionRequestRecord;
     }),
 
-  cancelDeletion: protectedProcedure
+  cancelDeletion: workspaceProcedure("delete")
     .input(deletionRequestIdSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
+      const existing = await createDrizzleDeletionStore().getDeletionRequest(input.id, userId);
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND" });
+      await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, existing.targetMeetingId, "delete");
       const result = await cancelDeletionRequest(
         {
           store: createDrizzleDeletionStore(),
@@ -623,7 +629,7 @@ export const retentionRouter = createTRPCRouter({
         {
           requestId: input.id,
           userId,
-          actorId: userId,
+          actorId: ctx.auth.user.id,
         }
       );
 
@@ -643,7 +649,7 @@ export const retentionRouter = createTRPCRouter({
       return result.request;
     }),
 
-  listDeletionRequests: protectedProcedure
+  listDeletionRequests: workspaceProcedure("manage")
     .input(z.object({ meetingId: z.string().optional() }).default({}))
     .query(async ({ ctx, input }) => {
       return db
@@ -651,7 +657,7 @@ export const retentionRouter = createTRPCRouter({
         .from(meetingDeletionRequests)
         .where(
           and(
-            eq(meetingDeletionRequests.userId, ctx.auth.user.id),
+            eq(meetingDeletionRequests.userId, ctx.workspace.ownerUserId), inArray(meetingDeletionRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
             input.meetingId
               ? eq(meetingDeletionRequests.targetMeetingId, input.meetingId)
               : undefined
@@ -661,7 +667,7 @@ export const retentionRouter = createTRPCRouter({
         .limit(50);
     }),
 
-  listAuditLogs: protectedProcedure
+  listAuditLogs: workspaceProcedure("manage")
     .input(z.object({ meetingId: z.string().optional() }).default({}))
     .query(async ({ ctx, input }) => {
       return db
@@ -669,7 +675,7 @@ export const retentionRouter = createTRPCRouter({
         .from(meetingDeletionAudit)
         .where(
           and(
-            eq(meetingDeletionAudit.userId, ctx.auth.user.id),
+            eq(meetingDeletionAudit.userId, ctx.workspace.ownerUserId), inArray(meetingDeletionAudit.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
             input.meetingId
               ? eq(meetingDeletionAudit.targetMeetingId, input.meetingId)
               : undefined
@@ -679,10 +685,10 @@ export const retentionRouter = createTRPCRouter({
         .limit(100);
     }),
 
-  previewRetentionSweep: protectedProcedure.query(async ({ ctx }) => {
-    const userId = ctx.auth.user.id;
+  previewRetentionSweep: workspaceProcedure("manage").query(async ({ ctx }) => {
+    const userId = ctx.workspace.ownerUserId;
     const policy = await getUserPolicyRow(userId);
-    const store = createDrizzleDeletionStore();
+    const store = createDrizzleDeletionStore(ctx.workspace.id);
     const candidates = await listAllCandidateMeetingsForUser(store, userId);
     const now = new Date();
 
@@ -710,8 +716,8 @@ export const retentionRouter = createTRPCRouter({
     };
   }),
 
-  runRetentionSweep: protectedProcedure.mutation(async ({ ctx }) => {
-    const userId = ctx.auth.user.id;
+  runRetentionSweep: workspaceProcedure("delete").mutation(async ({ ctx }) => {
+    const userId = ctx.workspace.ownerUserId;
     const policy = await getUserPolicyRow(userId);
 
     if (
@@ -727,7 +733,7 @@ export const retentionRouter = createTRPCRouter({
 
     return runRetentionSweepForPolicy(
       {
-        store: createDrizzleDeletionStore(),
+        store: createDrizzleDeletionStore(ctx.workspace.id),
         provider: createStreamAssetDeleter(),
       },
       {
@@ -737,10 +743,10 @@ export const retentionRouter = createTRPCRouter({
     );
   }),
 
-  exportComplianceReport: protectedProcedure
+  exportComplianceReport: workspaceProcedure("export")
     .input(exportComplianceReportSchema)
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.auth.user.id;
+      const userId = ctx.workspace.ownerUserId;
       try {
         const [
           policy,
@@ -768,7 +774,7 @@ export const retentionRouter = createTRPCRouter({
             })
             .from(meetings)
             .where(
-              and(eq(meetings.userId, userId), eq(meetings.legalHold, true))
+              and(eq(meetings.workspaceId, ctx.workspace.id), eq(meetings.legalHold, true))
             ),
           db
             .select({
@@ -776,7 +782,7 @@ export const retentionRouter = createTRPCRouter({
               count: count(),
             })
             .from(meetingDeletionRequests)
-            .where(eq(meetingDeletionRequests.userId, userId))
+            .where(and(eq(meetingDeletionRequests.userId, userId), inArray(meetingDeletionRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))))
             .groupBy(meetingDeletionRequests.status),
           db
             .select({
@@ -784,12 +790,12 @@ export const retentionRouter = createTRPCRouter({
               count: count(),
             })
             .from(meetingExportRequests)
-            .where(eq(meetingExportRequests.userId, userId))
+            .where(and(eq(meetingExportRequests.userId, userId), inArray(meetingExportRequests.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))))
             .groupBy(meetingExportRequests.status),
           db
             .select({ total: count() })
             .from(meetingDeletionAudit)
-            .where(eq(meetingDeletionAudit.userId, userId)),
+            .where(and(eq(meetingDeletionAudit.userId, userId), inArray(meetingDeletionAudit.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))))),
           db
             .select({
               id: meetingDeletionAudit.id,
@@ -806,7 +812,7 @@ export const retentionRouter = createTRPCRouter({
               createdAt: meetingDeletionAudit.createdAt,
             })
             .from(meetingDeletionAudit)
-            .where(eq(meetingDeletionAudit.userId, userId))
+            .where(and(eq(meetingDeletionAudit.userId, userId), inArray(meetingDeletionAudit.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))))
             .orderBy(desc(meetingDeletionAudit.createdAt))
             .limit(input.auditLimit),
           db
@@ -828,6 +834,7 @@ export const retentionRouter = createTRPCRouter({
             .where(
               and(
                 eq(meetingDeletionAudit.userId, userId),
+                inArray(meetingDeletionAudit.targetMeetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
                 or(
                   sql`left(${meetingDeletionAudit.action}, 10) = 'legal_hold'`,
                   sql`${meetingDeletionAudit.details} ? 'legalHoldReason'`,

@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceSettings } from "@/modules/workspaces/ui/workspace-controls";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -202,6 +204,8 @@ export const SettingsView = ({
           Manage your profile details, password, and active login sessions.
         </p>
       </div>
+
+      <WorkspaceSettings />
 
       {/* Profile Settings */}
       <Card>

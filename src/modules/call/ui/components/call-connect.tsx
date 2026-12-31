@@ -49,7 +49,7 @@ export const CallConnect = ({
         name: userName,
         image: userImage,
       },
-      tokenProvider: generateToken,
+      tokenProvider: () => generateToken({ meetingId }),
     });
 
     setClient(_client);
@@ -60,7 +60,7 @@ export const CallConnect = ({
       });
       setClient(undefined);
     };
-  }, [userId, userName, userImage, generateToken]);
+  }, [userId, userName, userImage, generateToken, meetingId]);
 
   const [call, setCall] = useState<Call>();
   useEffect(() => {

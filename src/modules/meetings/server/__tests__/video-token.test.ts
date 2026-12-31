@@ -12,10 +12,17 @@ test("video tokens carry a backdated iat and expire after one hour", async (t) =
   const rpc = initTRPC.create();
   const load = createRequire(__filename);
   const services = {
-    "@/db": { db: {} },
+    "@/db": { db: { select: (fields: Record<string, unknown>) => ({
+      from: () => {
+        const rows = fields.role ? [{ id: "personal:user-1", name: "Personal", ownerUserId: "user-1", personalUserId: "user-1", role: "owner" }] :
+          [{ id: "meeting-1", userId: "user-1", status: "upcoming" }];
+        return { where: async () => rows, innerJoin: () => ({ where: async () => rows }) };
+      },
+    }) } },
     "@/trpc/init": {
       createTRPCRouter: rpc.router,
       protectedProcedure: rpc.procedure,
+      workspaceProcedure: () => rpc.procedure,
     },
     "@/lib/stream-video": { streamVideo },
     "@/lib/stream-chat": {},
@@ -39,13 +46,15 @@ test("video tokens carry a backdated iat and expire after one hour", async (t) =
     "@/modules/meetings/server/procedures"
   ).meetingsRouter.createCaller({
     auth: { user: { id: "user-1", name: "Test User", image: null } },
+    workspace: { id: "personal:user-1", personalUserId: "user-1", ownerUserId: "user-1", role: "owner" },
   });
-  const token: string = await caller.generateToken();
+  const token: string = await caller.generateToken({ meetingId: "meeting-1" });
   const payload = JSON.parse(
     Buffer.from(token.split(".")[1], "base64url").toString("utf8")
   );
 
   assert.equal(payload.user_id, "user-1");
+  assert.deepEqual(payload.call_cids, ["default:meeting-1"]);
   assert.equal(payload.iat, now - 60);
   assert.equal(payload.exp, now + 3600);
   assert.equal(payload.validity_in_seconds, undefined);

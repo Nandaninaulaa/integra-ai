@@ -9,6 +9,7 @@ import {
   meetings,
   retentionPolicies,
 } from "@/db/schema";
+import { personalWorkspaceId } from "@/modules/workspaces/server/access";
 import { inngest } from "@/inngest/client";
 
 import type { DeletionRequestRecord } from "./deletion-executor";
@@ -31,7 +32,7 @@ export {
 
 export type ManualDeletionMeetingRow = typeof meetings.$inferSelect;
 
-export function createDrizzleManualDeletionDeps(): ManualDeletionDeps<ManualDeletionMeetingRow> {
+export function createDrizzleManualDeletionDeps(workspaceId?: string): ManualDeletionDeps<ManualDeletionMeetingRow> {
   const store = createDrizzleDeletionStore();
 
   return {
@@ -39,7 +40,7 @@ export function createDrizzleManualDeletionDeps(): ManualDeletionDeps<ManualDele
       const [row] = await db
         .select()
         .from(meetings)
-        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId)));
+        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId), eq(meetings.workspaceId, workspaceId ?? personalWorkspaceId(userId))));
       return row ?? null;
     },
     async getPolicy(userId) {

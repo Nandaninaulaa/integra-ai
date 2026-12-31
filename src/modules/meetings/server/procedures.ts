@@ -1,3 +1,4 @@
+import { membershipExists, requireMeetingPermission } from "@/modules/workspaces/server/access";
 import { nanoid } from "nanoid";
 import { headers } from "next/headers";
 import { assertAgentChangeAllowed, meetingUpdateFields } from "@/lib/update-fields";
@@ -38,7 +39,7 @@ import {
 } from "@/modules/retention/server/manual-deletion";
 import { streamVideo } from "@/lib/stream-video";
 import { generateAvatarUri } from "@/lib/avatar";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, protectedProcedure, workspaceProcedure } from "@/trpc/init";
 
 import { MeetingStatus, StreamTranscriptItem } from "../types";
 import {
@@ -216,14 +217,14 @@ const isUniqueViolation = (error: unknown) =>
   (error as { code?: unknown }).code === "23505";
 
 export const meetingsRouter = createTRPCRouter({
-  retrySummaryProcessing: protectedProcedure
+  retrySummaryProcessing: workspaceProcedure("manage")
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const [meeting] = await db
         .select()
         .from(meetings)
         .where(
-          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+          and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id))
         );
 
       if (!meeting) throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
@@ -243,7 +244,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.id),
-            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetings.workspaceId, ctx.workspace.id),
             eq(meetings.status, "cancelled"),
             eq(meetings.summary, SUMMARY_FAILURE_MESSAGE)
           )
@@ -285,7 +286,9 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
-  generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
+  generateChatToken: workspaceProcedure("join").input(z.object({ meetingId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
+    if (!ctx.workspace.personalUserId) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace chat is unavailable" });
+    await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, input.meetingId, "join");
     const now = Math.floor(Date.now() / 1000);
     // Expires after one hour, so a leaked token does not work forever. The
     // issued-at time is 60 seconds back to allow for small clock differences.
@@ -305,7 +308,7 @@ export const meetingsRouter = createTRPCRouter({
     );
     return token;
   }),
-  getTranscript: protectedProcedure
+  getTranscript: workspaceProcedure("view")
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
       const reqContext = extractRequestContext(await headers());
@@ -319,7 +322,7 @@ export const meetingsRouter = createTRPCRouter({
           meetingAccessPolicies,
           eq(meetingAccessPolicies.meetingId, meetings.id)
         )
-        .where(eq(meetings.id, input.id));
+        .where(and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id)));
 
       const existingMeeting = row?.meeting ?? null;
 
@@ -340,7 +343,7 @@ export const meetingsRouter = createTRPCRouter({
         });
       }
 
-      if (existingMeeting.userId !== ctx.auth.user.id) {
+      if (existingMeeting.workspaceId !== ctx.workspace.id) {
         await recordMediaAccessEvent({
           meetingExists: true,
           targetMeetingId: existingMeeting.id,
@@ -362,6 +365,7 @@ export const meetingsRouter = createTRPCRouter({
         actorUserId: ctx.auth.user.id,
         meeting: existingMeeting,
         policy: row?.policy ?? null,
+        workspaceRole: ctx.workspace.role,
         asset: "transcript",
       });
 
@@ -483,7 +487,7 @@ export const meetingsRouter = createTRPCRouter({
 
       return transcriptWithSpeakers;
     }),
-  getSpeakerAnalytics: protectedProcedure
+  getSpeakerAnalytics: workspaceProcedure("view")
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
       const emptyAnalytics = {
@@ -511,7 +515,7 @@ export const meetingsRouter = createTRPCRouter({
           meetingAccessPolicies,
           eq(meetingAccessPolicies.meetingId, meetings.id)
         )
-        .where(eq(meetings.id, input.id));
+        .where(and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id)));
 
       const existingMeeting = row?.meeting ?? null;
 
@@ -532,7 +536,7 @@ export const meetingsRouter = createTRPCRouter({
         });
       }
 
-      if (existingMeeting.userId !== ctx.auth.user.id) {
+      if (existingMeeting.workspaceId !== ctx.workspace.id) {
         await recordMediaAccessEvent({
           meetingExists: true,
           targetMeetingId: existingMeeting.id,
@@ -554,6 +558,7 @@ export const meetingsRouter = createTRPCRouter({
         actorUserId: ctx.auth.user.id,
         meeting: existingMeeting,
         policy: row?.policy ?? null,
+        workspaceRole: ctx.workspace.role,
         asset: "transcript",
       });
 
@@ -660,7 +665,7 @@ export const meetingsRouter = createTRPCRouter({
         }),
       };
     }),
-  getDecisionItems: protectedProcedure
+  getDecisionItems: workspaceProcedure("view")
     .input(
       z.object({
         meetingId: z.string().min(1),
@@ -675,7 +680,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.meetingId),
-            eq(meetings.userId, ctx.auth.user.id)
+            eq(meetings.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -690,7 +695,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingDecisionItems.meetingId, input.meetingId),
-            eq(meetingDecisionItems.userId, ctx.auth.user.id),
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
             input.type ? eq(meetingDecisionItems.type, input.type) : undefined,
             input.status
               ? eq(meetingDecisionItems.status, input.status)
@@ -702,7 +707,7 @@ export const meetingsRouter = createTRPCRouter({
           desc(meetingDecisionItems.id)
         );
     }),
-  getOpenDecisionItems: protectedProcedure
+  getOpenDecisionItems: workspaceProcedure("view")
     .input(
       z.object({
         type: z.enum(DECISION_ITEM_TYPES).nullish(),
@@ -722,8 +727,8 @@ export const meetingsRouter = createTRPCRouter({
         .leftJoin(user, eq(meetingDecisionItems.ownerUserId, user.id))
         .where(
           and(
-            eq(meetingDecisionItems.userId, ctx.auth.user.id),
-            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
+            eq(meetings.workspaceId, ctx.workspace.id),
             input.type ? eq(meetingDecisionItems.type, input.type) : undefined,
             input.status
               ? eq(meetingDecisionItems.status, input.status)
@@ -736,7 +741,7 @@ export const meetingsRouter = createTRPCRouter({
         )
         .limit(200);
     }),
-  updateDecisionItem: protectedProcedure
+  updateDecisionItem: workspaceProcedure("manage")
     .input(
       z.object({
         id: z.string().min(1),
@@ -757,7 +762,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingDecisionItems.id, input.id),
-            eq(meetingDecisionItems.userId, ctx.auth.user.id)
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         );
 
@@ -791,7 +796,7 @@ export const meetingsRouter = createTRPCRouter({
           .where(
             and(
               eq(meetingDecisionItems.id, input.id),
-              eq(meetingDecisionItems.userId, ctx.auth.user.id)
+              eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
             )
           )
           .returning();
@@ -813,7 +818,7 @@ export const meetingsRouter = createTRPCRouter({
         throw error;
       }
     }),
-  resolveDecisionItem: protectedProcedure
+  resolveDecisionItem: workspaceProcedure("manage")
     .input(z.object({ id: z.string().min(1), resolved: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       const [existingItem] = await db
@@ -822,7 +827,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingDecisionItems.id, input.id),
-            eq(meetingDecisionItems.userId, ctx.auth.user.id)
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         );
 
@@ -843,7 +848,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingDecisionItems.id, input.id),
-            eq(meetingDecisionItems.userId, ctx.auth.user.id)
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         )
         .returning();
@@ -856,7 +861,7 @@ export const meetingsRouter = createTRPCRouter({
       }
       return updatedItem;
     }),
-  removeDecisionItem: protectedProcedure
+  removeDecisionItem: workspaceProcedure("manage")
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const [removedItem] = await db
@@ -864,7 +869,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingDecisionItems.id, input.id),
-            eq(meetingDecisionItems.userId, ctx.auth.user.id)
+            eq(meetingDecisionItems.userId, ctx.workspace.ownerUserId), inArray(meetingDecisionItems.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         )
         .returning();
@@ -877,7 +882,7 @@ export const meetingsRouter = createTRPCRouter({
       }
       return removedItem;
     }),
-  getRisks: protectedProcedure
+  getRisks: workspaceProcedure("view")
     .input(
       z.object({
         meetingId: z.string().min(1),
@@ -893,7 +898,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.meetingId),
-            eq(meetings.userId, ctx.auth.user.id)
+            eq(meetings.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -908,7 +913,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingRisks.meetingId, input.meetingId),
-            eq(meetingRisks.userId, ctx.auth.user.id),
+            eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
             input.category ? eq(meetingRisks.category, input.category) : undefined,
             input.severity ? eq(meetingRisks.severity, input.severity) : undefined,
             input.status ? eq(meetingRisks.status, input.status) : undefined
@@ -921,7 +926,7 @@ export const meetingsRouter = createTRPCRouter({
           desc(meetingRisks.id)
         );
     }),
-  updateRisk: protectedProcedure
+  updateRisk: workspaceProcedure("manage")
     .input(
       z
         .object({
@@ -946,7 +951,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingRisks.id, input.id),
-            eq(meetingRisks.userId, ctx.auth.user.id)
+            eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         );
 
@@ -985,7 +990,7 @@ export const meetingsRouter = createTRPCRouter({
             .where(
               and(
                 eq(meetingRisks.id, input.id),
-                eq(meetingRisks.userId, ctx.auth.user.id)
+                eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
               )
             )
             .returning();
@@ -998,7 +1003,7 @@ export const meetingsRouter = createTRPCRouter({
           }
 
           await reconcileAlertsAfterRiskChange(tx, {
-            userId: ctx.auth.user.id,
+            userId: ctx.workspace.ownerUserId,
             meetingId: updatedRisk.meetingId,
             closedOrDeletedRiskIds:
               updatedRisk.status !== "open" ? [updatedRisk.id] : [],
@@ -1016,7 +1021,7 @@ export const meetingsRouter = createTRPCRouter({
         throw error;
       }
     }),
-  resolveRisk: protectedProcedure
+  resolveRisk: workspaceProcedure("manage")
     .input(
       z.object({
         id: z.string().min(1),
@@ -1031,7 +1036,7 @@ export const meetingsRouter = createTRPCRouter({
           .where(
             and(
               eq(meetingRisks.id, input.id),
-              eq(meetingRisks.userId, ctx.auth.user.id)
+              eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
             )
           );
 
@@ -1048,7 +1053,7 @@ export const meetingsRouter = createTRPCRouter({
           .where(
             and(
               eq(meetingRisks.id, input.id),
-              eq(meetingRisks.userId, ctx.auth.user.id)
+              eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
             )
           )
           .returning();
@@ -1062,7 +1067,7 @@ export const meetingsRouter = createTRPCRouter({
 
         if (updatedRisk.status !== "open") {
           await reconcileAlertsAfterRiskChange(tx, {
-            userId: ctx.auth.user.id,
+            userId: ctx.workspace.ownerUserId,
             meetingId: updatedRisk.meetingId,
             closedOrDeletedRiskIds: [updatedRisk.id],
           });
@@ -1071,7 +1076,7 @@ export const meetingsRouter = createTRPCRouter({
         return updatedRisk;
       });
     }),
-  removeRisk: protectedProcedure
+  removeRisk: workspaceProcedure("manage")
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       return db.transaction(async (tx) => {
@@ -1080,7 +1085,7 @@ export const meetingsRouter = createTRPCRouter({
           .where(
             and(
               eq(meetingRisks.id, input.id),
-              eq(meetingRisks.userId, ctx.auth.user.id)
+              eq(meetingRisks.userId, ctx.workspace.ownerUserId), inArray(meetingRisks.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
             )
           )
           .returning();
@@ -1093,7 +1098,7 @@ export const meetingsRouter = createTRPCRouter({
         }
 
         await reconcileAlertsAfterRiskChange(tx, {
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           meetingId: removedRisk.meetingId,
           closedOrDeletedRiskIds: [removedRisk.id],
         });
@@ -1150,7 +1155,7 @@ export const meetingsRouter = createTRPCRouter({
 
       return saved;
     }),
-  getRiskAlerts: protectedProcedure
+  getRiskAlerts: workspaceProcedure("view")
     .input(
       z
         .object({
@@ -1169,8 +1174,8 @@ export const meetingsRouter = createTRPCRouter({
         .innerJoin(meetings, eq(meetingRiskAlerts.meetingId, meetings.id))
         .where(
           and(
-            eq(meetingRiskAlerts.userId, ctx.auth.user.id),
-            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetingRiskAlerts.userId, ctx.workspace.ownerUserId), inArray(meetingRiskAlerts.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
+            eq(meetings.workspaceId, ctx.workspace.id),
             input.meetingId
               ? eq(meetingRiskAlerts.meetingId, input.meetingId)
               : undefined,
@@ -1182,7 +1187,7 @@ export const meetingsRouter = createTRPCRouter({
         .orderBy(desc(meetingRiskAlerts.createdAt), desc(meetingRiskAlerts.id))
         .limit(50);
     }),
-  acknowledgeRiskAlert: protectedProcedure
+  acknowledgeRiskAlert: workspaceProcedure("manage")
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const now = new Date();
@@ -1192,7 +1197,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetingRiskAlerts.id, input.id),
-            eq(meetingRiskAlerts.userId, ctx.auth.user.id)
+            eq(meetingRiskAlerts.userId, ctx.workspace.ownerUserId), inArray(meetingRiskAlerts.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id)))
           )
         )
         .returning();
@@ -1205,14 +1210,14 @@ export const meetingsRouter = createTRPCRouter({
       }
       return updated;
     }),
-  acknowledgeAllRiskAlerts: protectedProcedure.mutation(async ({ ctx }) => {
+  acknowledgeAllRiskAlerts: workspaceProcedure("manage").mutation(async ({ ctx }) => {
     const now = new Date();
     const updated = await db
       .update(meetingRiskAlerts)
       .set({ acknowledgedAt: now, updatedAt: now })
       .where(
         and(
-          eq(meetingRiskAlerts.userId, ctx.auth.user.id),
+          eq(meetingRiskAlerts.userId, ctx.workspace.ownerUserId), inArray(meetingRiskAlerts.meetingId, db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ctx.workspace.id))),
           isNull(meetingRiskAlerts.acknowledgedAt)
         )
       )
@@ -1220,7 +1225,9 @@ export const meetingsRouter = createTRPCRouter({
 
     return { count: updated.length };
   }),
-  generateToken: protectedProcedure.mutation(async ({ ctx }) => {
+  generateToken: workspaceProcedure("join").input(z.object({ meetingId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
+    const { meeting } = await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, input.meetingId, "join");
+    if (meeting.status !== "upcoming" && meeting.status !== "active") throw new TRPCError({ code: "FORBIDDEN", message: "Meeting is not joinable" });
     await streamVideo.upsertUsers([
       withRegularStreamRole({
         id: ctx.auth.user.id,
@@ -1232,12 +1239,13 @@ export const meetingsRouter = createTRPCRouter({
     ]);
 
     const now = Math.floor(Date.now() / 1000);
-    const expirationTime = now + 3600; // 1 Hour
+    const expirationTime = now + (ctx.workspace.personalUserId ? 3600 : 300); // Shorter shared-call credentials.
     // Backdate the token by 60 seconds so a small clock difference between this
     // server and Stream does not make a new token look issued in the future.
     const issuedAt = now - 60;
 
-    const token = streamVideo.generateUserToken({
+    const token = streamVideo.generateCallToken({
+      call_cids: [`default:${input.meetingId}`],
       user_id: ctx.auth.user.id,
       exp: expirationTime,
       iat: issuedAt,
@@ -1245,14 +1253,14 @@ export const meetingsRouter = createTRPCRouter({
 
     return token;
   }),
-  cancel: protectedProcedure
+  cancel: workspaceProcedure("manage")
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const [existingMeeting] = await db
         .select({ id: meetings.id, status: meetings.status })
         .from(meetings)
         .where(
-          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+          and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id))
         );
 
       if (!existingMeeting) {
@@ -1280,7 +1288,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.id),
-            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetings.workspaceId, ctx.workspace.id),
             eq(meetings.status, "upcoming")
           )
         )
@@ -1304,7 +1312,7 @@ export const meetingsRouter = createTRPCRouter({
 
       return redactMeetingMediaFields(cancelledMeeting);
     }),
-  remove: protectedProcedure
+  remove: workspaceProcedure("delete")
     .input(
       z.object({
         id: z.string().min(1),
@@ -1314,9 +1322,9 @@ export const meetingsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const { meeting, request } = await requestManualMeetingDeletion(
-        createDrizzleManualDeletionDeps(),
+        createDrizzleManualDeletionDeps(ctx.workspace.id),
         {
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           meetingId: input.id,
           scope: "meeting",
           reason: input.reason,
@@ -1349,7 +1357,7 @@ export const meetingsRouter = createTRPCRouter({
 
       return redactMeetingMediaFields(meeting);
     }),
-  bulkCancel: protectedProcedure
+  bulkCancel: workspaceProcedure("manage")
     .input(bulkCancelMeetingsSchema)
     .mutation(async ({ ctx, input }) => {
       return bulkCancelMeetings(
@@ -1359,13 +1367,14 @@ export const meetingsRouter = createTRPCRouter({
               .select({
                 id: meetings.id,
                 userId: meetings.userId,
+                workspaceId: meetings.workspaceId,
                 name: meetings.name,
                 agentId: meetings.agentId,
                 status: meetings.status,
               })
               .from(meetings)
               .where(
-                and(eq(meetings.userId, userId), inArray(meetings.id, [...ids]))
+                and(eq(meetings.userId, userId), eq(meetings.workspaceId, ctx.workspace.id), inArray(meetings.id, [...ids]))
               ),
           cancelUpcomingMeeting: async (meetingId, userId) => {
             const [cancelledMeeting] = await db
@@ -1375,12 +1384,14 @@ export const meetingsRouter = createTRPCRouter({
                 and(
                   eq(meetings.id, meetingId),
                   eq(meetings.userId, userId),
+                  eq(meetings.workspaceId, ctx.workspace.id),
                   eq(meetings.status, "upcoming")
                 )
               )
               .returning({
                 id: meetings.id,
                 userId: meetings.userId,
+                workspaceId: meetings.workspaceId,
                 name: meetings.name,
                 agentId: meetings.agentId,
                 status: meetings.status,
@@ -1399,15 +1410,15 @@ export const meetingsRouter = createTRPCRouter({
           },
         },
         {
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           ids: input.ids,
         }
       );
     }),
-  bulkDelete: protectedProcedure
+  bulkDelete: workspaceProcedure("delete")
     .input(bulkDeleteMeetingsSchema)
     .mutation(async ({ ctx, input }) => {
-      const deletionDeps = createDrizzleManualDeletionDeps();
+      const deletionDeps = createDrizzleManualDeletionDeps(ctx.workspace.id);
       return bulkDeleteMeetings(
         {
           requestDeletion: (deletionInput) =>
@@ -1424,21 +1435,21 @@ export const meetingsRouter = createTRPCRouter({
           },
         },
         {
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           ids: input.ids,
           confirmPermanentDelete: input.confirmPermanentDelete,
           reason: input.reason,
         }
       );
     }),
-  update: protectedProcedure
+  update: workspaceProcedure("manage")
     .input(meetingsUpdateSchema)
     .mutation(async ({ ctx, input }) => {
       const [existingMeeting] = await db
         .select({ id: meetings.id, agentId: meetings.agentId, status: meetings.status })
         .from(meetings)
         .where(
-          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+          and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id))
         );
 
       if (!existingMeeting) {
@@ -1457,7 +1468,7 @@ export const meetingsRouter = createTRPCRouter({
           .where(
             and(
               eq(agents.id, input.agentId),
-              eq(agents.userId, ctx.auth.user.id)
+              eq(agents.workspaceId, ctx.workspace.id)
             )
           );
 
@@ -1475,7 +1486,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.id),
-            eq(meetings.userId, ctx.auth.user.id),
+            eq(meetings.workspaceId, ctx.workspace.id),
             // Recheck status at write time to guard concurrent lifecycle transitions.
             agentChanged ? eq(meetings.status, MeetingStatus.Upcoming) : undefined,
             agentChanged
@@ -1486,7 +1497,7 @@ export const meetingsRouter = createTRPCRouter({
                     .where(
                       and(
                         eq(agents.id, input.agentId),
-                        eq(agents.userId, ctx.auth.user.id)
+                        eq(agents.workspaceId, ctx.workspace.id)
                       )
                     )
                 )
@@ -1500,7 +1511,7 @@ export const meetingsRouter = createTRPCRouter({
           .select({ status: meetings.status })
           .from(meetings)
           .where(
-            and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+            and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id))
           );
 
         if (!currentMeeting) {
@@ -1523,7 +1534,7 @@ export const meetingsRouter = createTRPCRouter({
 
       return redactMeetingMediaFields(updatedMeeting);
     }),
-  create: protectedProcedure
+  create: workspaceProcedure("create")
     .input(meetingsInsertSchema)
     .mutation(async ({ input, ctx }) => {
       const [existingAgent] = await db
@@ -1532,7 +1543,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(agents.id, input.agentId),
-            eq(agents.userId, ctx.auth.user.id)
+            eq(agents.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -1609,11 +1620,13 @@ export const meetingsRouter = createTRPCRouter({
               recordingPurgedAt: sql`null::timestamp`.as("recording_purged_at"),
               redactedAt: sql`null::timestamp`.as("redacted_at"),
               reminderSentAt: sql`null::timestamp`.as("reminder_sent_at"),
+              workspaceId: agents.workspaceId,
             })
             .from(agents)
             .where(and(
               eq(agents.id, input.agentId),
-              eq(agents.userId, ctx.auth.user.id)
+              eq(agents.workspaceId, ctx.workspace.id),
+              membershipExists(ctx.auth.user.id, ctx.workspace.id, "create")
             ))
           )
           .returning();
@@ -1640,7 +1653,7 @@ export const meetingsRouter = createTRPCRouter({
         throw error;
       }
     }),
-  requestMediaAccess: protectedProcedure
+  requestMediaAccess: workspaceProcedure("view")
     .input(
       z.object({
         meetingId: z.string().min(1),
@@ -1649,6 +1662,7 @@ export const meetingsRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      await requireMeetingPermission(ctx.auth.user.id, ctx.workspace.id, input.meetingId, input.download ? "export" : "view");
       const reqContext = extractRequestContext(await headers());
       return issueSignedMediaUrl({
         meetingId: input.meetingId,
@@ -1658,7 +1672,7 @@ export const meetingsRouter = createTRPCRouter({
         context: reqContext,
       });
     }),
-  getMediaPolicy: protectedProcedure
+  getMediaPolicy: workspaceProcedure("view")
     .input(z.object({ meetingId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
       const [row] = await db
@@ -1676,7 +1690,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.meetingId),
-            eq(meetings.userId, ctx.auth.user.id)
+            eq(meetings.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -1694,7 +1708,7 @@ export const meetingsRouter = createTRPCRouter({
         hasTranscript: Boolean(row.transcriptUrl?.trim()),
       };
     }),
-  updateMediaPolicy: protectedProcedure
+  updateMediaPolicy: workspaceProcedure("manage")
     .input(updateMediaPolicyInputSchema)
     .mutation(async ({ ctx, input }) => {
       const [row] = await db
@@ -1710,7 +1724,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.meetingId),
-            eq(meetings.userId, ctx.auth.user.id)
+            eq(meetings.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -1767,7 +1781,7 @@ export const meetingsRouter = createTRPCRouter({
           .insert(meetingAccessPolicies)
           .values({
             meetingId: row.id,
-            userId: ctx.auth.user.id,
+            userId: ctx.workspace.ownerUserId,
             allowRecording: next.allowRecording,
             allowTranscript: next.allowTranscript,
             ttlSeconds: next.ttlSeconds,
@@ -1793,7 +1807,7 @@ export const meetingsRouter = createTRPCRouter({
         ...resolveEffectiveMediaPolicy(saved),
       };
     }),
-  getMediaAccessLogs: protectedProcedure
+  getMediaAccessLogs: workspaceProcedure("manage")
     .input(z.object({ meetingId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
       const [meeting] = await db
@@ -1802,7 +1816,7 @@ export const meetingsRouter = createTRPCRouter({
         .where(
           and(
             eq(meetings.id, input.meetingId),
-            eq(meetings.userId, ctx.auth.user.id)
+            eq(meetings.workspaceId, ctx.workspace.id)
           )
         );
 
@@ -1833,7 +1847,7 @@ export const meetingsRouter = createTRPCRouter({
         )
         .limit(50);
     }),
-  getOne: protectedProcedure
+  getOne: workspaceProcedure("view")
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
       const [existingMeeting] = await db
@@ -1852,7 +1866,7 @@ export const meetingsRouter = createTRPCRouter({
           eq(meetingAccessPolicies.meetingId, meetings.id)
         )
         .where(
-          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+          and(eq(meetings.id, input.id), eq(meetings.workspaceId, ctx.workspace.id))
         );
 
       if (!existingMeeting) {
@@ -1866,16 +1880,18 @@ export const meetingsRouter = createTRPCRouter({
       return {
         ...redactMeetingMediaFields(meetingRow),
         mediaPolicy: resolveEffectiveMediaPolicy(mediaPolicy),
+        workspaceRole: ctx.workspace.role,
+        personalWorkspace: Boolean(ctx.workspace.personalUserId),
       };
     }),
 
-  getMany: protectedProcedure
+  getMany: workspaceProcedure("view")
     .input(meetingsGetManySchema)
     .query(async ({ ctx, input }) => {
       const { search, page, pageSize, status, agentId, from, to } = input;
 
       const conditions = and(
-        eq(meetings.userId, ctx.auth.user.id),
+        eq(meetings.workspaceId, ctx.workspace.id),
         search ? ilike(meetings.name, containsPattern(search)) : undefined,
         status ? eq(meetings.status, status) : undefined,
         agentId ? eq(meetings.agentId, agentId) : undefined,

@@ -19,7 +19,7 @@ import type { RetentionCandidateMeeting } from "./policy-logic";
 
 const MAX_CANDIDATE_BATCH_SIZE = 500;
 
-export function createDrizzleDeletionStore(): RetentionDeletionStore {
+export function createDrizzleDeletionStore(workspaceId?: string): RetentionDeletionStore {
   return {
     async getDeletionRequest(id: string, userId: string) {
       const [row] = await db
@@ -224,6 +224,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
         .where(
           and(
             eq(meetings.userId, userId),
+            workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined,
             inArray(meetings.status, ["completed", "cancelled"]),
             cursor
               ? or(

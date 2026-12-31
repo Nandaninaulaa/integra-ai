@@ -1,0 +1,22 @@
+# Organization workspaces
+
+Apply `drizzle/0012_organization_workspaces.sql` to the existing database before deploying. It transactionally creates personal workspaces and owner memberships, backfills both resource tables, requires workspace ownership, and constrains a meeting's agent to the same workspace. New accounts receive a personal workspace during signup; a missing personal membership is repaired only on first access, not on every protected request. The original unmerged prototype migrations must not be applied alongside this replacement migration.
+
+The dashboard switcher stores the selected workspace in a server-set cookie. The cookie is not authority: each workspace procedure checks current membership and required permission. Resource IDs are constrained to that workspace. Switching reloads the meeting library to discard cached data. If membership is removed, the selected workspace may be denied until the user selects another one.
+
+| Permission | Owner | Admin | Member | Viewer |
+| --- | --- | --- | --- | --- |
+| View | yes | yes | yes | yes |
+| Create / join | yes | yes | yes | no |
+| Manage | yes | yes | no | no |
+| Export | yes | yes | no | no |
+| Manage membership | yes | limited | no | no |
+| Delete resources | yes | no | no | no |
+
+Only an owner can grant or remove admin roles; owners cannot be removed or demoted, and personal workspaces cannot be shared. Settings supports adding already verified users by exact email, changing roles and removing members; invitations and ownership transfer are not implemented.
+
+Existing `userId` columns remain as the resource custodian (workspace owner), preserving the existing retention, processing, and account ownership relationships. They are not the workspace authorization boundary. Workspace membership and selected workspace ID determine shared resource access. The owner remains responsible for the organization's account-level retention, notifications and PII preferences. Existing personal outbound webhooks are deliberately not sent organization content. Organization chat is deliberately disabled because the existing provider chat token is user-wide; organization video uses call-scoped tokens with a 5-minute lifetime (personal tokens remain 1 hour). Membership removal prevents new tokens immediately; issued provider tokens may remain usable until expiring. Viewers can view meeting metadata and summaries but cannot use the existing media policy's transcript/recording access, join, mutate, or export. Media downloads recheck the selected workspace and export role on every request.
+
+Verification: `node --import tsx --test src/modules/workspaces/server/__tests__/*.test.ts`. In-memory PostgreSQL migration, server guard, role-matrix and direct media route tests do not require external services. Real Stream call permissions and authenticated browser behavior require a configured deployment.
+
+Retention history whose target meeting has already been removed is retained in the existing audit tables but is not included in workspace-filtered lists/reports: legacy history does not have a workspace ID. A follow-up migration should persist workspace identity on retention history before exposing orphaned history to shared members. Account-level retention preferences and background sweeps remain custodian-owned; manual sweeps are scoped to the selected workspace and restricted to the owner.

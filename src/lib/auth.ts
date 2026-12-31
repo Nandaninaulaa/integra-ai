@@ -3,6 +3,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/db";
 
 import * as schema from "@/db/schema";
+import { ensurePersonalWorkspace } from "@/modules/workspaces/server/access";
 import { getOAuthProviderConfiguration } from "@/lib/oauth-providers";
 
 const oauthConfiguration = getOAuthProviderConfiguration(process.env);
@@ -26,6 +27,7 @@ export const auth = betterAuth({
       "/send-verification-email": { window: 60, max: 5 },
     },
   },
+  databaseHooks: { user: { create: { after: async (created) => { await ensurePersonalWorkspace(created.id); } } } },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 10,
