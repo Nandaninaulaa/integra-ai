@@ -240,14 +240,16 @@ export const MeetingIdView = ({ meetingId }: Props) => {
                 Deletion and retention sweeps are blocked for this meeting
                 {data.legalHoldReason ? `: ${data.legalHoldReason}` : "."}
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setLegalHoldDialogOpen(true)}
-              >
-                Release Hold
-              </Button>
+              {can("manage") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLegalHoldDialogOpen(true)}
+                >
+                  Release Hold
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         )}
