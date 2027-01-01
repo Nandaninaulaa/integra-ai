@@ -40,6 +40,7 @@ import {
 } from "@/modules/meetings/server/media-access";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
 import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
+import { summaryRunWhere } from "@/modules/meetings/server/summary-run";
 import { handleTranscriptReady } from "@/modules/meetings/server/transcript-ready";
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
@@ -409,12 +410,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
               updatedAt: now,
             })
             .where(
-              and(
-                eq(meetings.id, targetId),
-                eq(meetings.status, "processing"),
-                eq(meetings.transcriptUrl, claimedTranscriptUrl),
-                eq(meetings.summaryRunId, eventId)
-              )
+              summaryRunWhere({
+                meetingId: targetId,
+                transcriptUrl: claimedTranscriptUrl,
+                runId: eventId,
+              })
             );
         },
       },

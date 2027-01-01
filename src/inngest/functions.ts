@@ -59,7 +59,7 @@ import {
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
 import { getSummaryTemplate } from "./summary-templates";
 import type { SummaryProcessingEvent } from "./summary-processing-event";
-import { summaryRunWhere } from "@/modules/meetings/server/summary-run";
+import { staleSummaryRunWhere, summaryRunWhere } from "@/modules/meetings/server/summary-run";
 import {
   extractAndStoreDecisionItems,
   filterNewDecisionItems,
@@ -115,13 +115,22 @@ export const meetingsProcessing = inngest.createFunction(
     const template = getSummaryTemplate(event.data.summaryStyle ?? claim.summaryStyle);
     const response = await step.run("fetch-transcript", async () => {
       try {
-        return await fetchTranscriptText(event.data.transcriptUrl, {
+        // Read the current retained URL on every fetch attempt, rather than
+        // using the potentially expired signed URL cached in the event.
+        const [meeting] = await db
+          .select({ transcriptUrl: meetings.transcriptUrl })
+          .from(meetings)
+          .where(summaryRunWhere(event.data as SummaryProcessingEvent));
+        if (!meeting?.transcriptUrl?.trim()) return null;
+        return await fetchTranscriptText(meeting.transcriptUrl, {
           timeoutMs: SUMMARY_TRANSCRIPT_TIMEOUT_MS,
         });
       } catch (error) {
         throw toSummaryStepError(error);
       }
     });
+
+    if (response === null) return { skipped: true };
 
     const transcript = await step.run("parse-transcript", async () => {
       try {
@@ -767,10 +776,9 @@ export const meetingsDeletionProcessor = inngest.createFunction(
 );
 
 /**
- * Periodically finds meetings stuck in `processing` with no transcript URL
- * beyond `PROCESSING_TIMEOUT_MS` (30 minutes) and marks them failed with a
- * clear message. Guarded by status + empty/whitespace transcriptUrl so a
- * transcript arriving concurrently is never overwritten.
+ * Recover both missing transcripts (30 minutes) and claimed summary runs
+ * stuck after dispatch/compensation failures (60 minutes of no row updates).
+ * Conditional updates prevent racing a completed run or a new claim.
  */
 export const failStuckProcessingMeetings = inngest.createFunction(
   { id: "meetings/fail-stuck-processing" },
@@ -802,9 +810,21 @@ export const failStuckProcessingMeetings = inngest.createFunction(
         )
         .returning({ id: meetings.id });
 
+      // A claimed run can be orphaned when both event dispatch and rollback
+      // fail. Keep its transcript, style and run ID for the normal Retry flow.
+      const staleRuns = await db
+        .update(meetings)
+        .set({
+          status: "cancelled",
+          summary: SUMMARY_FAILURE_MESSAGE,
+          updatedAt: now,
+        })
+        .where(staleSummaryRunWhere(now))
+        .returning({ id: meetings.id });
+
       return {
-        failedCount: updated.length,
-        meetingIds: updated.map((row) => row.id),
+        failedCount: updated.length + staleRuns.length,
+        meetingIds: [...updated, ...staleRuns].map((row) => row.id),
       };
     });
   }
