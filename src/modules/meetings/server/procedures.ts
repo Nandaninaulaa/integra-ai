@@ -219,6 +219,8 @@ const isUniqueViolation = (error: unknown) =>
   "code" in error &&
   (error as { code?: unknown }).code === "23505";
 
+import { getPreparationBrief, generatePreparationBrief, dismissPreparationBrief } from "./preparation-brief";
+
 export const meetingsRouter = createTRPCRouter({
   createSeries: protectedProcedure
     .input(meetingsInsertSchema.extend({ timezone: z.string().min(1).max(100), recurrence: z.enum(["daily", "weekly", "biweekly", "monthly"]), recurrenceEndsAt: z.string().datetime({ offset: true }).nullable().optional() }))
@@ -284,6 +286,9 @@ export const meetingsRouter = createTRPCRouter({
     if (!meeting) throw new TRPCError({ code: "NOT_FOUND", message: "Upcoming occurrence not found" });
     return meeting;
   }),
+  getPreparationBrief: protectedProcedure.input(z.object({ id: z.string() })).query(({ ctx, input }) => getPreparationBrief(input.id, ctx.auth.user.id)),
+  generatePreparationBrief: protectedProcedure.input(z.object({ id: z.string(), force: z.boolean().default(false) })).mutation(({ ctx, input }) => generatePreparationBrief(input.id, ctx.auth.user.id, input.force)),
+  dismissPreparationBrief: protectedProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) => dismissPreparationBrief(input.id, ctx.auth.user.id)),
   retrySummaryProcessing: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
