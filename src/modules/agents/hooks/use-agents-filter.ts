@@ -1,16 +1,14 @@
-import { DEFAULT_PAGE } from "@/constants";
 import { resolveAgentsFilterUpdate, AgentsFilterState } from "@/lib/filters";
 
-import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
+import { useQueryStates } from "nuqs";
+
+import { filtersSearchParams } from "../params";
 
 export { resolveAgentsFilterUpdate };
 export type { AgentsFilterState };
 
 export const useAgentsFilter = () => {
-  const [filters, setQueryStates] = useQueryStates({
-    search: parseAsString.withDefault("").withOptions({ clearOnDefault: true }),
-    page: parseAsInteger.withDefault(DEFAULT_PAGE).withOptions({ clearOnDefault: true }),
-  });
+  const [filters, setQueryStates] = useQueryStates(filtersSearchParams);
 
   const setFilters: typeof setQueryStates = (values, options) => {
     return setQueryStates((old) => {

@@ -4,6 +4,31 @@ import { askAiRateLimits as limits } from "@/db/schema";
 
 export const ASK_AI_HOURLY_LIMIT = 20;
 
+export type AskAiMediaPolicyGate = {
+  revokedAt: Date | null;
+  allowTranscript: boolean;
+};
+
+export function isAskAiAllowedByMediaPolicy(
+  policy: AskAiMediaPolicyGate
+): boolean {
+  return policy.revokedAt === null && policy.allowTranscript;
+}
+
+export async function reserveAskAiReplyForMediaPolicy(
+  database: Pick<typeof db, "insert">,
+  meetingId: string,
+  userId: string,
+  eventId: string,
+  policy: AskAiMediaPolicyGate
+) {
+  if (!isAskAiAllowedByMediaPolicy(policy)) {
+    return "deny" as const;
+  }
+
+  return reserveAskAiReply(database, meetingId, userId, eventId);
+}
+
 // Reserve before loading the transcript or paying for a completion. PostgreSQL
 // serializes conflicting updates to this pair, even across server instances.
 export async function reserveAskAiReply(

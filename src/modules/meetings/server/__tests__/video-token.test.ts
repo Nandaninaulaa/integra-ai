@@ -48,7 +48,7 @@ test("video tokens carry a backdated iat and expire after one hour", async (t) =
     auth: { user: { id: "user-1", name: "Test User", image: null } },
     workspace: { id: "personal:user-1", personalUserId: "user-1", ownerUserId: "user-1", role: "owner" },
   });
-  const token: string = await caller.generateToken({ meetingId: "meeting-1" });
+  const token: string = await caller.generateToken({ id: "meeting-1" });
   const payload = JSON.parse(
     Buffer.from(token.split(".")[1], "base64url").toString("utf8")
   );

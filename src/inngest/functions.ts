@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { NonRetriableError, RetryAfterError } from "inngest";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
@@ -10,7 +10,11 @@ import {
 } from "@/lib/email";
 import { redactPiiText, redactPiiValue } from "@/lib/pii-redaction";
 import { openaiModels } from "@/lib/openai-models";
-import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
+import {
+  PROCESSING_TIMEOUT_MS,
+  SUMMARY_FAILURE_MESSAGE,
+  TRANSCRIPT_TIMEOUT_MESSAGE,
+} from "@/modules/meetings/utils/summary-processing";
 import { db } from "@/db";
 import {
   agents,
@@ -19,10 +23,13 @@ import {
   meetingRiskAlerts,
   meetingRisks,
   meetings,
+  meetingSeries,
   retentionPolicies,
   riskAlertPreferences,
   user,
 } from "@/db/schema";
+import { nextOccurrenceInTimeZone, occurrenceKey, type Recurrence } from "@/modules/meetings/utils/recurrence";
+import { provisionMeeting } from "@/modules/meetings/server/provision-meeting";
 import { inngest } from "@/inngest/client";
 import { toSummaryStepError } from "@/inngest/summary-step-error";
 import { getEmailNotificationPreferencesForUser } from "@/modules/notifications/server/procedures";
@@ -50,6 +57,7 @@ import {
   parseTranscript,
 } from "@/modules/meetings/server/fetch-transcript";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
+import { summarizerInstructions } from "@/modules/meetings/utils/summary-instructions";
 import {
   extractAndStoreDecisionItems,
   filterNewDecisionItems,
@@ -63,30 +71,9 @@ import {
   persistPostMeetingRiskAlert,
   resolveRiskOwner,
 } from "@/modules/meetings/server/risk-detection";
+import { validateSummary } from "@/modules/meetings/utils/validate-summary";
 
 const SUMMARY_TRANSCRIPT_TIMEOUT_MS = 30_000;
-
-const summarizerInstructions = `
-        You are an expert summarizer. You write readable, concise, simple content. You are given a transcript of a meeting and you need to summarize it.
-
-        Use the following markdown structure for every output:
-
-        ### Overview
-        Provide a detailed, engaging summary of the session's content. Focus on major features, user workflows, and any key takeaways. Write in a narrative style, using full sentences. Highlight unique or powerful aspects of the product, platform, or discussion.
-
-        ### Notes
-        Break down key content into thematic sections with timestamp ranges. Each section should summarize key points, actions, or demos in bullet format.
-
-        Example:
-        #### Section Name
-        - Main point or demo shown here
-        - Another key insight or interaction
-        - Follow-up tool or explanation provided
-
-        #### Next Section
-        - Feature X automatically does Y
-        - Mention of integration with Z
-    `.trim();
 
 export const meetingsProcessing = inngest.createFunction(
   {
@@ -233,7 +220,7 @@ export const meetingsProcessing = inngest.createFunction(
         JSON.stringify(promptTranscript)
     );
 
-    const summaryText = (output[0] as TextMessage).content as string;
+   const summaryText = validateSummary(output);
     const completedMeeting = await step.run("save-summary", async () => {
       const [updated] = await db
         .update(meetings)
@@ -771,6 +758,50 @@ export const meetingsDeletionProcessor = inngest.createFunction(
   }
 );
 
+/**
+ * Periodically finds meetings stuck in `processing` with no transcript URL
+ * beyond `PROCESSING_TIMEOUT_MS` (30 minutes) and marks them failed with a
+ * clear message. Guarded by status + empty/whitespace transcriptUrl so a
+ * transcript arriving concurrently is never overwritten.
+ */
+export const failStuckProcessingMeetings = inngest.createFunction(
+  { id: "meetings/fail-stuck-processing" },
+  { cron: "*/10 * * * *" },
+  async ({ step }) => {
+    return step.run("mark-stuck-meetings-failed", async () => {
+      const now = new Date();
+      const cutoff = new Date(now.getTime() - PROCESSING_TIMEOUT_MS);
+
+      const updated = await db
+        .update(meetings)
+        .set({
+          status: "cancelled",
+          summary: TRANSCRIPT_TIMEOUT_MESSAGE,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(meetings.status, "processing"),
+            or(
+              isNull(meetings.transcriptUrl),
+              sql`btrim(${meetings.transcriptUrl}) = ''`
+            ),
+            or(
+              lte(meetings.endedAt, cutoff),
+              and(isNull(meetings.endedAt), lte(meetings.updatedAt, cutoff))
+            )
+          )
+        )
+        .returning({ id: meetings.id });
+
+      return {
+        failedCount: updated.length,
+        meetingIds: updated.map((row) => row.id),
+      };
+    });
+  }
+);
+
 const POLICY_SWEEP_PAGE_SIZE = 100;
 const POLICY_EVENT_FANOUT_CHUNK_SIZE = 50;
 
@@ -903,6 +934,63 @@ export const recoverStaleWebhooks = inngest.createFunction(
 );
 
 const UPCOMING_REMINDER_WINDOW_MS = 15 * 60 * 1000;
+
+export const recurringMeetingInstanceGenerator = inngest.createFunction(
+  { id: "meetings/recurring-instance-generator", retries: 3 },
+  { cron: "*/5 * * * *" },
+  async ({ step }) => {
+    const windowEndIso = await step.run("compute-window-end", () =>
+      new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+    );
+    const through = new Date(windowEndIso);
+    let generated = 0;
+    let lastSeriesId: string | undefined;
+    do {
+      const series = await step.run(`load-active-series-${lastSeriesId ?? "first"}`, () =>
+        db.select().from(meetingSeries).where(
+          lastSeriesId
+            ? and(eq(meetingSeries.status, "active"), gt(meetingSeries.id, lastSeriesId))
+            : eq(meetingSeries.status, "active")
+        ).orderBy(asc(meetingSeries.id)).limit(100)
+      );
+      for (const item of series) {
+        if (!item.agentId) continue;
+        const seriesEnd = item.endsAt ? new Date(item.endsAt) : null;
+        const end = seriesEnd && seriesEnd < through ? seriesEnd : through;
+        let cursor = new Date(item.startsAt);
+        const occurrences: Array<{ scheduledAt: Date; occurrenceKey: string }> = [];
+        while (cursor <= end && occurrences.length < 366) {
+          occurrences.push({ scheduledAt: new Date(cursor), occurrenceKey: occurrenceKey(cursor) });
+          cursor = nextOccurrenceInTimeZone(cursor, item.recurrence as Recurrence, item.timezone, item.recurrenceDay ?? undefined);
+        }
+        const agentId = item.agentId;
+        const createdCount = await step.run(`provision-series-${item.id}`, async () => {
+          let count = 0;
+          for (const occurrence of occurrences) {
+            await provisionMeeting({
+              id: `${item.id}:${occurrence.occurrenceKey}`,
+              userId: item.userId,
+              workspaceId: item.workspaceId,
+              agentId,
+              name: item.name,
+              agenda: item.agenda,
+              scheduledAt: occurrence.scheduledAt,
+              seriesId: item.id,
+              occurrenceKey: occurrence.occurrenceKey,
+              originalOccurrenceKey: occurrence.occurrenceKey,
+            });
+            count += 1;
+          }
+          return count;
+        });
+        generated += createdCount;
+      }
+      lastSeriesId = series.at(-1)?.id;
+      if (series.length < 100) break;
+    } while (lastSeriesId);
+    return { generated };
+  }
+);
 
 export const upcomingMeetingReminders = inngest.createFunction(
   {

@@ -22,24 +22,26 @@ test("workspace migration backfills personal owners and real authorization guard
   await pg.exec(`
     CREATE TABLE "user" (id text PRIMARY KEY);
     CREATE TABLE agents (id text PRIMARY KEY, user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE);
-    CREATE TABLE meetings (id text PRIMARY KEY, user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, agent_id text REFERENCES agents(id) ON DELETE SET NULL, status text NOT NULL);
+    CREATE TABLE meetings (id text PRIMARY KEY, user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, agent_id text REFERENCES agents(id) ON DELETE SET NULL, status text NOT NULL, scheduled_at timestamptz);
     INSERT INTO "user" VALUES ('alice'), ('bob'), ('charlie'), ('new');
     INSERT INTO agents VALUES ('a','alice'), ('b','bob');
-    INSERT INTO meetings VALUES ('m','alice','a','upcoming'), ('n','bob','b','upcoming');
+    INSERT INTO meetings(id,user_id,agent_id,status) VALUES ('m','alice','a','upcoming'), ('n','bob','b','upcoming');
   `);
-  await pg.exec(readFileSync("drizzle/0012_organization_workspaces.sql", "utf8"));
+  await pg.exec(readFileSync("drizzle/0012_agent_prompt_versions.sql", "utf8"));
+  await pg.exec(readFileSync("drizzle/0013_meeting_series.sql", "utf8"));
+  await pg.exec(readFileSync("drizzle/0014_organization_workspaces.sql", "utf8"));
   assert.deepEqual((await pg.query("SELECT id, workspace_id FROM meetings ORDER BY id")).rows, [
     { id: "m", workspace_id: "personal:alice" }, { id: "n", workspace_id: "personal:bob" },
   ]);
   assert.equal((await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM workspace_members WHERE role='owner'")).rows[0].n, 4);
-  await assert.rejects(pg.exec("INSERT INTO meetings VALUES ('missing','alice','a','upcoming',NULL)"));
-  await assert.rejects(pg.exec("INSERT INTO meetings VALUES ('cross','alice','b','upcoming','personal:alice')"));
+  await assert.rejects(pg.exec("INSERT INTO meetings(id,user_id,agent_id,status,workspace_id) VALUES ('missing','alice','a','upcoming',NULL)"));
+  await assert.rejects(pg.exec("INSERT INTO meetings(id,user_id,agent_id,status,workspace_id) VALUES ('cross','alice','b','upcoming','personal:alice')"));
   await assert.rejects(pg.exec("INSERT INTO agents VALUES ('wrong-owner','bob','personal:alice')"));
   await pg.exec(`
     INSERT INTO workspaces(id,name,owner_user_id) VALUES ('org:team','Team','alice');
     INSERT INTO workspace_members VALUES ('org:team','alice','owner'), ('org:team','bob','viewer'), ('org:team','charlie','member');
     INSERT INTO agents VALUES ('shared-a','alice','org:team');
-    INSERT INTO meetings VALUES ('shared-m','alice','shared-a','upcoming','org:team');
+    INSERT INTO meetings(id,user_id,agent_id,status,workspace_id) VALUES ('shared-m','alice','shared-a','upcoming','org:team');
   `);
   const load = createRequire(__filename);
   const key = load.resolve("@/db");
@@ -121,7 +123,7 @@ test("workspace migration backfills personal owners and real authorization guard
     CREATE TYPE meeting_status AS ENUM ('upcoming','active','completed','processing','cancelled');
     ALTER TABLE meetings ALTER COLUMN status TYPE meeting_status USING status::meeting_status;
     ALTER TABLE meetings ADD COLUMN name text NOT NULL DEFAULT 'Meeting', ADD COLUMN agenda text,
-      ADD COLUMN scheduled_at timestamptz, ADD COLUMN started_at timestamp, ADD COLUMN ended_at timestamp,
+      ADD COLUMN started_at timestamp, ADD COLUMN ended_at timestamp,
       ADD COLUMN transcript_url text, ADD COLUMN recording_url text, ADD COLUMN summary text,
       ADD COLUMN created_at timestamp NOT NULL DEFAULT now(), ADD COLUMN updated_at timestamp NOT NULL DEFAULT now(),
       ADD COLUMN legal_hold boolean NOT NULL DEFAULT false, ADD COLUMN legal_hold_reason text,

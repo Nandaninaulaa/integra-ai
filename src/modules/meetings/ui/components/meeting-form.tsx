@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { useState } from "react";
 import { format } from "date-fns";
 import { CalendarDaysIcon, XIcon } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -129,6 +130,10 @@ export const MeetingForm = ({
       },
     })
   );
+  const createSeries = useMutation(trpc.meetings.createSeries.mutationOptions({
+    onSuccess: async (series) => { toast.success("Meeting series created!"); await queryClient.invalidateQueries(trpc.meetings.getMany.pathFilter()); onSuccess?.(series.id); },
+    onError: (error) => toast.error(error.message),
+  }));
 
   const form = useForm<z.infer<typeof meetingsInsertSchema>>({
     resolver: zodResolver(meetingsInsertSchema),
@@ -137,15 +142,19 @@ export const MeetingForm = ({
       agentId: initialValues?.agentId ?? defaultAgent?.id ?? "",
       agenda: initialValues?.agenda ?? "",
       scheduledAt: initialValues?.scheduledAt ?? null,
+      recurrence: null,
+      recurrenceEndsAt: null,
     },
   });
 
   const isEdit = !!initialValues?.id;
-  const isPending = createMeeting.isPending || updateMeeting.isPending;
+  const isPending = createMeeting.isPending || createSeries.isPending || updateMeeting.isPending;
 
   const onSubmit = (values: z.infer<typeof meetingsInsertSchema>) => {
     if (isEdit) {
       updateMeeting.mutate({ ...values, id: initialValues.id });
+    } else if (values.recurrence) {
+      createSeries.mutate({ ...values, recurrence: values.recurrence, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     } else {
       createMeeting.mutate(values);
     }
@@ -345,6 +354,24 @@ export const MeetingForm = ({
               );
             }}
           />
+          {!isEdit && (
+            <FormField name="recurrence" control={form.control} render={({ field }) => (
+              <FormItem>
+                <FormLabel>Repeat</FormLabel>
+                <Select value={field.value ?? "none"} onValueChange={(value) => field.onChange(value === "none" ? null : value)}>
+                  <FormControl><SelectTrigger><SelectValue placeholder="Does not repeat" /></SelectTrigger></FormControl>
+                  <SelectContent>
+                    <SelectItem value="none">Does not repeat</SelectItem>
+                    <SelectItem value="daily">Daily</SelectItem>
+                    <SelectItem value="weekly">Weekly</SelectItem>
+                    <SelectItem value="biweekly">Every 2 weeks</SelectItem>
+                    <SelectItem value="monthly">Monthly</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormDescription>Recurring meetings keep the selected local start time.</FormDescription><FormMessage />
+              </FormItem>
+            )} />
+          )}
           <div className="flex justify-between gap-x-2">
             {onCancel && (
               <Button

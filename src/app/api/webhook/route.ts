@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { and, eq, inArray, not } from "drizzle-orm";
+import { and, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { ChatCompletionMessageParam } from "openai/resources/index.mjs";
 
@@ -20,7 +20,10 @@ import {
   user,
   webhookEvents,
 } from "@/db/schema";
-import { reserveAskAiReply } from "@/modules/meetings/server/ask-ai-rate-limit";
+import {
+  isAskAiAllowedByMediaPolicy,
+  reserveAskAiReplyForMediaPolicy,
+} from "@/modules/meetings/server/ask-ai-rate-limit";
 import { applyRetentionGuardedMediaWebhook } from "@/modules/retention/server/webhook-guard";
 import { processWebhookOnce, type RunEffect, webhookEventId } from "@/modules/meetings/server/webhook-events";
 import { openaiModels } from "@/lib/openai-models";
@@ -36,6 +39,8 @@ import {
   validateProviderAssetUrl,
 } from "@/modules/meetings/server/media-access";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
+import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
+import { handleTranscriptReady } from "@/modules/meetings/server/transcript-ready";
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
 
@@ -318,44 +323,136 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
     const transcriptUrl = validatedTranscript.url;
 
-    const guardResult = await applyRetentionGuardedMediaWebhook({
-      meetingId,
-      asset: "transcript",
-      url: transcriptUrl,
-    });
+    const result = await handleTranscriptReady(
+      {
+        async findMeeting(id) {
+          const [row] = await db
+            .select({
+              id: meetings.id,
+              status: meetings.status,
+              summary: meetings.summary,
+              transcriptUrl: meetings.transcriptUrl,
+              endedAt: meetings.endedAt,
+            })
+            .from(meetings)
+            .where(eq(meetings.id, id));
+          return row ?? null;
+        },
+        async claimForProcessing({
+          meetingId: targetId,
+          fromStatus,
+          expectedSummary,
+          transcriptUrl: nextTranscriptUrl,
+          now,
+        }) {
+          const conditions = [
+            eq(meetings.id, targetId),
+            eq(meetings.status, fromStatus),
+          ];
+          if (fromStatus === "processing") {
+            conditions.push(
+              or(
+                isNull(meetings.transcriptUrl),
+                sql`btrim(${meetings.transcriptUrl}) = ''`
+              )!
+            );
+          }
+          if (expectedSummary !== undefined) {
+            conditions.push(eq(meetings.summary, expectedSummary));
+          }
 
-    if (guardResult.status === "not_found") {
+          const updates: {
+            transcriptUrl: string;
+            status: "processing";
+            updatedAt: Date;
+            summary?: null;
+            endedAt?: Date;
+          } = {
+            transcriptUrl: nextTranscriptUrl,
+            status: "processing",
+            updatedAt: now,
+          };
+          if (fromStatus === "cancelled") {
+            updates.summary = null;
+          }
+          if (fromStatus === "active") {
+            updates.endedAt = now;
+          }
+
+          const guardResult = await applyRetentionGuardedMediaWebhook({
+            meetingId: targetId,
+            asset: "transcript",
+            url: nextTranscriptUrl,
+            extraWhere: conditions,
+            extraSet: updates,
+          });
+          if (guardResult.status === "updated") {
+            return { id: guardResult.meetingId };
+          }
+          if (guardResult.status === "not_found") {
+            return { notFound: true };
+          }
+          return { skipped: true, reason: guardResult.reason };
+        },
+        async markDispatchFailed({
+          meetingId: targetId,
+          transcriptUrl: claimedTranscriptUrl,
+          now,
+        }) {
+          await db
+            .update(meetings)
+            .set({
+              status: "cancelled",
+              summary: SUMMARY_FAILURE_MESSAGE,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(meetings.id, targetId),
+                eq(meetings.status, "processing"),
+                eq(meetings.transcriptUrl, claimedTranscriptUrl)
+              )
+            );
+        },
+      },
+      async (dispatchedMeetingId, dispatchedTranscriptUrl) => {
+        await runEffect("summary", () =>
+          inngest.send({
+            id: eventId,
+            name: "meetings/processing",
+            data: {
+              meetingId: dispatchedMeetingId,
+              transcriptUrl: dispatchedTranscriptUrl,
+            },
+          })
+        );
+      },
+      { meetingId, transcriptUrl }
+    );
+
+    if (result.outcome === "not_found") {
       return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
     }
 
-    if (guardResult.status === "skipped") {
+    if (result.outcome === "skipped") {
       return NextResponse.json({
         status: "skipped",
-        reason: guardResult.reason,
+        reason: result.reason,
       });
     }
 
-    await runEffect("summary", () =>
-      inngest.send({
-        id: eventId,
-        name: "meetings/processing",
-        data: {
-          meetingId: guardResult.meetingId,
-          transcriptUrl,
-        },
-      })
-    );
-
-    const [webhookMeeting] = await db
-      .select()
-      .from(meetings)
-      .where(eq(meetings.id, guardResult.meetingId));
-    if (webhookMeeting) {
-      await emitMeetingWebhookEvent({
-        eventType: "meeting.transcription_ready",
-        meeting: webhookMeeting,
-        idempotencyKey: `meeting.transcription_ready:${webhookMeeting.id}:${eventId}`,
-      });
+    if (result.outcome === "dispatched") {
+      const [webhookMeeting] = await db
+        .select()
+        .from(meetings)
+        .where(eq(meetings.id, result.meetingId));
+      if (webhookMeeting) {
+        await emitMeetingWebhookEvent({
+          eventType: "meeting.transcription_ready",
+          meeting: webhookMeeting,
+          idempotencyKey: `meeting.transcription_ready:${webhookMeeting.id}:${eventId}`,
+        });
+      }
     }
   } else if (eventType === "call.recording_ready") {
     const event = payload as CallRecordingReadyEvent;
@@ -449,7 +546,32 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
 
     if (userId !== existingAgent.id) {
-      const decision = await reserveAskAiReply(db, channelId, userId, eventId);
+      const [policyRow] = await db
+        .select()
+        .from(meetingAccessPolicies)
+        .where(eq(meetingAccessPolicies.meetingId, existingMeeting.id));
+      const effectivePolicy = resolveEffectiveMediaPolicy(policyRow);
+
+      if (!isAskAiAllowedByMediaPolicy(effectivePolicy)) {
+        return NextResponse.json({
+          status: "skipped",
+          reason: "meeting_media_access_denied",
+        });
+      }
+
+      const decision = await reserveAskAiReplyForMediaPolicy(
+        db,
+        channelId,
+        userId,
+        eventId,
+        effectivePolicy
+      );
+      if (decision === "deny") {
+        return NextResponse.json({
+          status: "skipped",
+          reason: "meeting_media_access_denied",
+        });
+      }
       if (decision === "skip") return NextResponse.json({ status: "ok" });
 
       const channel = streamChat.channel("messaging", channelId);
@@ -489,15 +611,9 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         return NextResponse.json({ status: "ok" });
       }
 
-      const [policyRow] = await db
-        .select()
-        .from(meetingAccessPolicies)
-        .where(eq(meetingAccessPolicies.meetingId, existingMeeting.id));
-      const effectivePolicy = resolveEffectiveMediaPolicy(policyRow);
-      const transcriptContext =
-        effectivePolicy.revokedAt === null && effectivePolicy.allowTranscript
-          ? await loadTranscriptContext(existingMeeting.transcriptUrl)
-          : null;
+      const transcriptContext = isAskAiAllowedByMediaPolicy(effectivePolicy)
+        ? await loadTranscriptContext(existingMeeting.transcriptUrl)
+        : null;
       const askAiInstructions = `
       You are an AI assistant helping the user revisit a recently completed meeting.
 

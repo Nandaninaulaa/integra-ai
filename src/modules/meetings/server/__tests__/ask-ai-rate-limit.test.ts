@@ -3,7 +3,11 @@ import test from "node:test";
 import { Pool } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { processWebhookOnce } from "../webhook-events";
-import { reserveAskAiReply } from "../ask-ai-rate-limit";
+import {
+  isAskAiAllowedByMediaPolicy,
+  reserveAskAiReply,
+  reserveAskAiReplyForMediaPolicy,
+} from "../ask-ai-rate-limit";
 
 // Exercise the real Drizzle statement without connecting to a live Neon database.
 function database(query: (sql: string, params: unknown[]) => Promise<unknown>) {
@@ -85,4 +89,42 @@ test("a failed twentieth reply retries as an answer even after the limit notice"
   await deliver("event-20");
   await deliver("event-20");
   assert.deepEqual(replies, ["notice", "answer"]);
+});
+
+test("policy-blocked Ask AI requests are denied without consuming rate-limit quota", async () => {
+  let insertCalls = 0;
+  const db = database(async () => {
+    insertCalls += 1;
+    return { rows: [[true]] };
+  });
+
+  const revokedPolicy = { revokedAt: new Date("2026-12-30T00:00:00Z"), allowTranscript: true };
+  const transcriptDisabledPolicy = { revokedAt: null, allowTranscript: false };
+  const allowedPolicy = { revokedAt: null, allowTranscript: true };
+
+  assert.equal(isAskAiAllowedByMediaPolicy(revokedPolicy), false);
+  assert.equal(isAskAiAllowedByMediaPolicy(transcriptDisabledPolicy), false);
+  assert.equal(isAskAiAllowedByMediaPolicy(allowedPolicy), true);
+
+  assert.equal(
+    await reserveAskAiReplyForMediaPolicy(db, "meeting", "user", "evt-revoked", revokedPolicy),
+    "deny"
+  );
+  assert.equal(
+    await reserveAskAiReplyForMediaPolicy(
+      db,
+      "meeting",
+      "user",
+      "evt-disabled",
+      transcriptDisabledPolicy
+    ),
+    "deny"
+  );
+  assert.equal(insertCalls, 0);
+
+  assert.equal(
+    await reserveAskAiReplyForMediaPolicy(db, "meeting", "user", "evt-allowed", allowedPolicy),
+    "allow"
+  );
+  assert.equal(insertCalls, 1);
 });

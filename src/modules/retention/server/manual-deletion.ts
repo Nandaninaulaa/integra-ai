@@ -33,7 +33,7 @@ export {
 export type ManualDeletionMeetingRow = typeof meetings.$inferSelect;
 
 export function createDrizzleManualDeletionDeps(workspaceId?: string): ManualDeletionDeps<ManualDeletionMeetingRow> {
-  const store = createDrizzleDeletionStore();
+  const store = createDrizzleDeletionStore(workspaceId);
 
   return {
     async getMeeting(meetingId, userId) {
@@ -84,6 +84,7 @@ export function createDrizzleManualDeletionDeps(workspaceId?: string): ManualDel
       const [created] = await db
         .insert(meetingDeletionRequests)
         .values({
+          workspaceId: workspaceId ?? personalWorkspaceId(input.userId),
           userId: input.userId,
           meetingId: input.meetingId,
           targetMeetingId: input.meetingId,
@@ -107,6 +108,7 @@ export function createDrizzleManualDeletionDeps(workspaceId?: string): ManualDel
     },
     async appendAuditLog(entry) {
       await db.insert(meetingDeletionAudit).values({
+        workspaceId: workspaceId ?? personalWorkspaceId(entry.userId),
         userId: entry.userId,
         actorId: entry.actorId,
         meetingId: entry.meetingId ?? null,

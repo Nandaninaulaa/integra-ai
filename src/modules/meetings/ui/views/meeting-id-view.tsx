@@ -23,7 +23,7 @@ import { MeetingDeletionDialog } from "@/modules/retention/ui/components/meeting
 import { triggerExportDownload } from "@/modules/retention/utils/download-export";
 
 import { parseScheduledAt } from "../../utils/meeting-schedule";
-import { canRetrySummary } from "../../utils/summary-processing";
+import { isFailedProcessingState } from "../../utils/summary-processing";
 import { MeetingIdViewHeader } from "../components/meeting-id-view-header";
 import { MeetingAgenda } from "../components/meeting-agenda";
 import { MeetingTasksBoard } from "../components/meeting-tasks-board";
@@ -187,8 +187,8 @@ export const MeetingIdView = ({ meetingId }: Props) => {
   const scheduledAt = parseScheduledAt(data.scheduledAt);
   const isActive = data.status === "active";
   const isUpcoming = data.status === "upcoming";
-  const isSummaryFailure = canRetrySummary(data);
-  const isCancelled = data.status === "cancelled" && !isSummaryFailure;
+  const isFailedProcessing = isFailedProcessingState(data);
+  const isCancelled = data.status === "cancelled" && !isFailedProcessing;
   const isCompleted = data.status === "completed";
   const isProcessing = data.status === "processing";
 
@@ -306,7 +306,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
         <MeetingAgenda agenda={data.agenda} />
         <MeetingTasksBoard meetingId={meetingId} />
         {isCancelled && <CancelledState />}
-        {(isProcessing || isSummaryFailure) && (
+        {(isProcessing || isFailedProcessing) && (
           <ProcessingState
             meeting={data}
             onRetry={() => retrySummary.mutate({ id: meetingId })}

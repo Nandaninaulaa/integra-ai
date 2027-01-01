@@ -89,9 +89,16 @@ export const AgentForm = ({
           queryClient.invalidateQueries(trpc.dashboard.getOverview.queryOptions()),
         ]);
         if (initialValues?.id) {
-          await queryClient.invalidateQueries(
-            trpc.agents.getOne.queryOptions({ id: initialValues.id })
-          );
+          await Promise.all([
+            queryClient.invalidateQueries(
+              trpc.agents.getOne.queryOptions({ id: initialValues.id })
+            ),
+            queryClient.invalidateQueries(
+              trpc.agents.listVersions.queryOptions({
+                agentId: initialValues.id,
+              })
+            ),
+          ]);
         }
         onSuccess?.();
       },

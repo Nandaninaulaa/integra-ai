@@ -34,4 +34,15 @@ ALTER TABLE agents ADD CONSTRAINT agents_workspace_custodian_fk FOREIGN KEY (wor
 ALTER TABLE meetings ADD CONSTRAINT meetings_workspace_custodian_fk FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id);
 ALTER TABLE meetings ADD CONSTRAINT meetings_agent_workspace_fk
  FOREIGN KEY (agent_id, workspace_id) REFERENCES agents(id, workspace_id);
+ALTER TABLE meeting_series ADD COLUMN workspace_id text REFERENCES workspaces(id) ON DELETE CASCADE;
+UPDATE meeting_series SET workspace_id = 'personal:' || user_id;
+ALTER TABLE meeting_series ALTER COLUMN workspace_id SET NOT NULL;
+CREATE INDEX meeting_series_workspace_idx ON meeting_series(workspace_id, status);
+CREATE UNIQUE INDEX meeting_series_workspace_id_idx ON meeting_series(id, workspace_id);
+ALTER TABLE meeting_series ADD CONSTRAINT meeting_series_workspace_custodian_fk
+ FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id);
+ALTER TABLE meeting_series ADD CONSTRAINT meeting_series_agent_workspace_fk
+ FOREIGN KEY (agent_id, workspace_id) REFERENCES agents(id, workspace_id);
+ALTER TABLE meetings ADD CONSTRAINT meetings_series_workspace_fk
+ FOREIGN KEY (series_id, workspace_id) REFERENCES meeting_series(id, workspace_id);
 COMMIT;

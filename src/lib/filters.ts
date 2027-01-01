@@ -1,5 +1,12 @@
 import { DEFAULT_PAGE } from "@/constants";
 
+// Reject partial numbers such as "2.5" or "3abc" instead of truncating them.
+export function parsePage(value: string): number {
+  if (!/^\d+$/.test(value)) return DEFAULT_PAGE;
+  const page = Number(value);
+  return Number.isSafeInteger(page) && page >= 1 ? page : DEFAULT_PAGE;
+}
+
 export interface MeetingsFilterState<TStatus extends string = string> {
   search: string;
   page: number;

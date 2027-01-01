@@ -63,6 +63,7 @@ import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
+import { SummaryHeading } from "./summary-heading";
 import { Transcript } from "./transcript";
 import { ChatProvider } from "./chat-provider";
 import { DecisionRegister } from "./decision-register";
@@ -770,9 +771,7 @@ export const CompletedState = ({ data }: Props) => {
                     h2: (props) => (
                       <h2 className="text-xl font-medium mb-6" {...props} />
                     ),
-                    h3: (props) => (
-                      <h3 className="text-lg font-medium mb-6" {...props} />
-                    ),
+                    h3: SummaryHeading,
                     h4: (props) => (
                       <h4 className="text-base font-medium mb-6" {...props} />
                     ),

@@ -31,7 +31,7 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
   const [description, setDescription] = useState(item.description ?? "");
   const [priority, setPriority] = useState<Priority>(item.priority);
   const [due, setDue] = useState(dueInput(item.dueAt));
-  const initialAssignee = Boolean(item.assigneeId);
+  const initialAssignee = Boolean(userId) && item.assigneeId === userId;
   const [assignee, setAssignee] = useState(initialAssignee);
   const [history, setHistory] = useState(false);
   const audit = useQuery({ ...trpc.tasks.history.queryOptions({ id: item.id }), enabled: history });
@@ -62,11 +62,11 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
     </div>
     {!editing ? <>
       {item.description && <p className="text-sm whitespace-pre-wrap break-words">{item.description}</p>}
-      <p className="text-xs text-muted-foreground">Priority: {item.priority} · Assignee: {item.assigneeId ? "You" : "Unassigned"} · Due: {item.dueAt ? new Date(item.dueAt).toLocaleDateString() : "Not set"}</p>
+      <p className="text-xs text-muted-foreground">Priority: {item.priority} · Assignee: {initialAssignee ? "You" : item.assigneeId ? "Assigned to another member" : "Unassigned"} · Due: {item.dueAt ? new Date(item.dueAt).toLocaleDateString() : "Not set"}</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={() => {
           setTitle(item.title); setDescription(item.description ?? ""); setPriority(item.priority);
-          setDue(dueInput(item.dueAt)); setAssignee(Boolean(item.assigneeId)); setEditing(true);
+          setDue(dueInput(item.dueAt)); setAssignee(initialAssignee); setEditing(true);
         }}>Edit</Button>
         <Button size="sm" variant="outline" onClick={() => setHistory(!history)}>{history ? "Hide history" : "History"}</Button>
         <Button size="sm" variant="outline" disabled={mutation.isPending}
@@ -84,7 +84,7 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
         {priorities.map(p => <option key={p} value={p}>{p}</option>)}
       </select></label>
       <label className="text-sm">Due date <input type="date" className={inputClass} value={due} onChange={e => setDue(e.target.value)} /></label>
-      <label className="text-sm"><input type="checkbox" checked={assignee} onChange={e => setAssignee(e.target.checked)} /> Assign to me</label>
+      <label className="text-sm"><input type="checkbox" checked={assignee} disabled={!userId} onChange={e => setAssignee(e.target.checked)} /> Assign to me</label>
       <div className="flex gap-2"><Button size="sm" disabled={!title.trim() || mutation.isPending} onClick={save}>Save</Button><Button size="sm" variant="outline" onClick={() => setEditing(false)}>Cancel</Button></div>
     </div>}
     {history && <div className="border-t pt-2 text-xs space-y-1">

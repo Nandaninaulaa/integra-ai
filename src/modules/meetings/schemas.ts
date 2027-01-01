@@ -36,6 +36,8 @@ export const meetingsInsertSchema = z.object({
     })
     .nullable()
     .optional(),
+  recurrence: z.enum(["daily", "weekly", "biweekly", "monthly"]).nullable().optional(),
+  recurrenceEndsAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
 export const meetingsUpdateSchema = meetingsInsertSchema.extend({
@@ -44,9 +46,10 @@ export const meetingsUpdateSchema = meetingsInsertSchema.extend({
 
 export const meetingsGetManySchema = z
   .object({
-    page: z.number().default(DEFAULT_PAGE),
+    page: z.number().int().min(1).default(DEFAULT_PAGE),
     pageSize: z
       .number()
+      .int()
       .min(MIN_PAGE_SIZE)
       .max(MAX_PAGE_SIZE)
       .default(DEFAULT_PAGE_SIZE),

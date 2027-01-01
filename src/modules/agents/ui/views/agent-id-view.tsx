@@ -3,13 +3,14 @@
 import { toast } from "sonner";
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
-import { CalendarPlusIcon, VideoIcon, AudioLinesIcon, ClockFadingIcon } from "lucide-react";
+import { CalendarPlusIcon, VideoIcon, AudioLinesIcon, ClockFadingIcon, HistoryIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import {
   useMutation,
   useQueryClient,
+  useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 
@@ -28,6 +29,13 @@ import { NewMeetingDialog } from "@/modules/meetings/ui/components/new-meeting-d
 import { MeetingScheduleDisplay } from "@/modules/meetings/ui/components/meeting-schedule-display";
 import { Input } from "@/components/ui/input";
 import { formatDuration, formatMeetingDuration } from "@/lib/utils";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 import { UpdateAgentDialog } from "../components/update-agent-dialog";
 import { AgentIdViewHeader } from "../components/agent-id-view-header";
@@ -55,6 +63,7 @@ export const AgentIdView = ({ agentId }: Props) => {
 
   const [updateAgentDialogOpen, setUpdateAgentDialogOpen] = useState(false);
   const [newMeetingOpen, setNewMeetingOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [meetingPage, setMeetingPage] = useState(1);
   const [meetingSearchInput, setMeetingSearchInput] = useState("");
   const [meetingSearch, setMeetingSearch] = useState("");
@@ -79,6 +88,42 @@ export const AgentIdView = ({ agentId }: Props) => {
   );
   const isMeetingHistoryLoading =
     isFetching || meetingSearchInput !== meetingSearch;
+
+  const versionsQuery = useQuery({
+    ...trpc.agents.listVersions.queryOptions({ agentId }),
+    enabled: versionHistoryOpen,
+  });
+
+  const restoreVersion = useMutation(
+    trpc.agents.restoreVersion.mutationOptions({
+      onSuccess: async () => {
+        await Promise.all([
+          queryClient.invalidateQueries(
+            trpc.agents.getOne.queryOptions({ id: agentId })
+          ),
+          queryClient.invalidateQueries(trpc.agents.getMany.pathFilter()),
+          queryClient.invalidateQueries(
+            trpc.agents.listVersions.queryOptions({ agentId })
+          ),
+        ]);
+        toast.success("Agent restored");
+      },
+      onError: (error) => {
+        toast.error(error.message);
+      },
+    })
+  );
+
+  const [RestoreConfirmation, confirmRestore] = useConfirm(
+    "Restore this version?",
+    "The agent name, instructions, and voice will be replaced. Restoring appends a new version and preserves history."
+  );
+
+  const handleRestoreVersion = async (versionId: string) => {
+    const ok = await confirmRestore();
+    if (!ok) return;
+    await restoreVersion.mutateAsync({ agentId, versionId });
+  };
 
   const meetingColumns = useMemo<ColumnDef<(typeof data.meetings.items)[number]>[]>(
     () => [
@@ -169,11 +214,96 @@ export const AgentIdView = ({ agentId }: Props) => {
   return (
     <>
       <RemoveConfirmation />
+      <RestoreConfirmation />
       <NewMeetingDialog
         open={newMeetingOpen}
         onOpenChange={setNewMeetingOpen}
         defaultAgent={{ id: agentId, name: data.name }}
       />
+      <Sheet open={versionHistoryOpen} onOpenChange={setVersionHistoryOpen}>
+        <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-xl">
+          <SheetHeader className="border-b pr-12">
+            <SheetTitle>Version History</SheetTitle>
+            <SheetDescription>
+              Review snapshots and restore a previous agent configuration.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex flex-col gap-4 p-4">
+            {versionsQuery.isPending ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Loading versions...
+              </p>
+            ) : versionsQuery.isError ? (
+              <p className="py-8 text-center text-sm text-red-600">
+                Could not load version history.
+              </p>
+            ) : versionsQuery.data.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No versions yet.
+              </p>
+            ) : (
+              versionsQuery.data.map((version, index) => {
+                const olderVersion = versionsQuery.data[index + 1];
+                return (
+                  <div key={version.id} className="rounded-lg border p-4">
+                    <div className="mb-3 flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-medium">Version {version.versionNumber}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {format(version.createdAt, "MMM d, yyyy h:mm a")}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={restoreVersion.isPending}
+                        onClick={() => void handleRestoreVersion(version.id)}
+                      >
+                        Restore
+                      </Button>
+                    </div>
+                    <div className="mb-3 grid gap-2 text-sm sm:grid-cols-2">
+                      <div>
+                        <span className="text-muted-foreground">Name:</span>{" "}
+                        {version.name}
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Voice:</span>{" "}
+                        {VOICE_LABELS[version.voice] ?? version.voice}
+                      </div>
+                    </div>
+                    {olderVersion ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <p className="mb-1 text-xs font-medium text-muted-foreground">
+                            Current snapshot
+                          </p>
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-2 text-xs">
+                            {version.instructions}
+                          </pre>
+                        </div>
+                        <div>
+                          <p className="mb-1 text-xs font-medium text-muted-foreground">
+                            Previous snapshot
+                          </p>
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-2 text-xs">
+                            {olderVersion.instructions}
+                          </pre>
+                        </div>
+                      </div>
+                    ) : (
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-2 text-xs">
+                        {version.instructions}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
       <UpdateAgentDialog
         open={updateAgentDialogOpen}
         onOpenChange={setUpdateAgentDialogOpen}
@@ -197,10 +327,20 @@ export const AgentIdView = ({ agentId }: Props) => {
                 />
                 <h2 className="break-words min-w-0 text-2xl font-medium">{data.name}</h2>
               </div>
-              <Button type="button" onClick={() => setNewMeetingOpen(true)}>
-                <CalendarPlusIcon aria-hidden="true" />
-                Schedule Meeting
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setVersionHistoryOpen(true)}
+                >
+                  <HistoryIcon aria-hidden="true" />
+                  Version History
+                </Button>
+                <Button type="button" onClick={() => setNewMeetingOpen(true)}>
+                  <CalendarPlusIcon aria-hidden="true" />
+                  Schedule Meeting
+                </Button>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge asChild variant="outline" className="gap-x-2 [&>svg]:size-4">

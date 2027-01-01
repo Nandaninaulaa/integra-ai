@@ -119,12 +119,61 @@ export const agents = pgTable("agents", {
   foreignKey({ name: "agents_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
 ]);
 
+export const agentPromptVersions = pgTable(
+  "agent_prompt_versions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    name: text("name").notNull(),
+    instructions: text("instructions").notNull(),
+    voice: text("voice").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("agent_prompt_versions_agent_version_idx").on(
+      table.agentId,
+      table.versionNumber
+    ),
+  ]
+);
+
 export const meetingStatus = pgEnum("meeting_status", [
   "upcoming",
   "active",
   "completed",
   "processing",
   "cancelled"
+]);
+
+export const meetingRecurrence = pgEnum("meeting_recurrence", ["daily", "weekly", "biweekly", "monthly"]);
+export const meetingSeriesStatus = pgEnum("meeting_series_status", ["active", "cancelled", "completed"]);
+export const meetingProvisioningStatus = pgEnum("meeting_provisioning_status", ["pending", "provisioning", "ready", "failed"]);
+export const meetingSeries = pgTable("meeting_series", {
+  id: text("id").primaryKey().$defaultFn(() => nanoid()),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  agentId: text("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  name: text("name").notNull(), agenda: text("agenda"),
+  recurrence: meetingRecurrence("recurrence").notNull(),
+  recurrenceDay: integer("recurrence_day"),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  timezone: text("timezone").notNull(), endsAt: timestamp("ends_at", { withTimezone: true }),
+  status: meetingSeriesStatus("status").notNull().default("active"),
+  createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+}, (table) => [
+  index("meeting_series_user_status_idx").on(table.userId, table.status),
+  index("meeting_series_workspace_idx").on(table.workspaceId, table.status),
+  uniqueIndex("meeting_series_workspace_id_idx").on(table.id, table.workspaceId),
+  foreignKey({ name: "meeting_series_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
+  foreignKey({ name: "meeting_series_agent_workspace_fk", columns: [table.agentId, table.workspaceId], foreignColumns: [agents.id, agents.workspaceId] }),
 ]);
 
 export const meetings = pgTable("meetings", {
@@ -154,9 +203,18 @@ export const meetings = pgTable("meetings", {
   recordingPurgedAt: timestamp("recording_purged_at"),
   redactedAt: timestamp("redacted_at"),
   reminderSentAt: timestamp("reminder_sent_at"),
+  seriesId: text("series_id").references(() => meetingSeries.id, { onDelete: "set null" }),
+  occurrenceKey: text("occurrence_key"),
+  originalOccurrenceKey: text("original_occurrence_key"),
+  occurrenceModified: boolean("occurrence_modified").notNull().default(false),
+  provisioningStatus: meetingProvisioningStatus("provisioning_status").notNull().default("pending"),
+  databaseProvisioned: boolean("database_provisioned").notNull().default(true),
+  streamProvisioned: boolean("stream_provisioned").notNull().default(false),
+  webhookProvisioned: boolean("webhook_provisioned").notNull().default(false),
   workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
 }, table => [
   index("meetings_workspace_idx").on(table.workspaceId),
+  foreignKey({ name: "meetings_series_workspace_fk", columns: [table.seriesId, table.workspaceId], foreignColumns: [meetingSeries.id, meetingSeries.workspaceId] }),
   foreignKey({ name: "meetings_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
   foreignKey({ name: "meetings_agent_workspace_fk", columns: [table.agentId, table.workspaceId], foreignColumns: [agents.id, agents.workspaceId] }),
 ]);
@@ -620,6 +678,7 @@ export const meetingExportRequests = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id").notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -644,6 +703,7 @@ export const meetingExportRequests = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_export_requests_workspace_created_idx").on(table.workspaceId, table.createdAt),
     index("meeting_export_requests_user_created_idx").on(
       table.userId,
       table.createdAt
@@ -661,6 +721,7 @@ export const meetingDeletionRequests = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id").notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -687,6 +748,7 @@ export const meetingDeletionRequests = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_deletion_requests_workspace_created_idx").on(table.workspaceId, table.createdAt),
     uniqueIndex("meeting_deletion_requests_idempotency_idx")
       .on(table.idempotencyKey)
       .where(sql`${table.status} <> 'cancelled'`),
@@ -713,6 +775,7 @@ export const meetingDeletionAudit = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id"),
     userId: text("user_id").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -738,6 +801,7 @@ export const meetingDeletionAudit = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_deletion_audit_workspace_created_idx").on(table.workspaceId, table.createdAt),
     index("meeting_deletion_audit_user_created_idx").on(
       table.userId,
       table.createdAt

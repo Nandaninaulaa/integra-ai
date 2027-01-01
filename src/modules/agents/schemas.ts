@@ -48,3 +48,18 @@ export const agentGetOneSchema = z.object({
   search: z.string().nullish(),
   status: z.nativeEnum(MeetingStatus).nullish(),
 });
+
+export const agentsGetManySchema = agentGetOneSchema.pick({
+  page: true,
+  pageSize: true,
+  search: true,
+});
+
+export const agentVersionsSchema = z.object({
+  agentId: z.string().min(1),
+});
+
+export const agentRestoreVersionSchema = z.object({
+  agentId: z.string().min(1),
+  versionId: z.string().min(1),
+});
