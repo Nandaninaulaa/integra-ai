@@ -245,3 +245,27 @@ For the full workflow to complete and persist a summary:
 | [`src/modules/meetings/types.ts`](../src/modules/meetings/types.ts) | Defines `MeetingStatus` and `StreamTranscriptItem`. |
 | [`src/db/schema.ts`](../src/db/schema.ts) | Defines the `meetingStatus` enum and `meetings`, `user`, and `agents` tables. |
 | [`src/db/index.ts`](../src/db/index.ts) | Initializes the Drizzle Neon HTTP client using `DATABASE_URL`. |
+
+### Summary templates and regeneration
+
+Choose General, Executive brief, Technical interview, Standup notes or Study
+guide when creating a meeting (including recurring series), or regenerate a
+completed meeting's summary with a different template. Apply
+`drizzle/0014_summary_templates.sql` before deploying this feature. Existing
+meetings and events default to General; no new dependencies or secrets are
+required.
+
+Regeneration claims a completed, owner-scoped meeting with an available
+transcript in one conditional database update. Its unique run ID fences
+late events and failures. If event dispatch fails, the previous completed
+summary and template are restored. If generation fails after dispatch, the
+existing Retry Summary action retries the chosen template without losing the
+transcript. Regeneration does not repeat decision/risk extraction or
+post-meeting notifications for the same transcript.
+
+To verify with configured development services, run the app and
+`npx inngest-cli@latest dev`. Create a meeting in a non-General template,
+complete it, regenerate it with another template, and verify that concurrent
+requests produce a conflict. Simulate a dispatch failure and then a model
+failure; verify rollback and retry, respectively, and confirm that the
+transcript remains available.

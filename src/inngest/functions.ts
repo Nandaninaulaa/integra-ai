@@ -57,7 +57,9 @@ import {
   parseTranscript,
 } from "@/modules/meetings/server/fetch-transcript";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
-import { summarizerInstructions } from "@/modules/meetings/utils/summary-instructions";
+import { getSummaryTemplate } from "./summary-templates";
+import type { SummaryProcessingEvent } from "./summary-processing-event";
+import { summaryRunWhere } from "@/modules/meetings/server/summary-run";
 import {
   extractAndStoreDecisionItems,
   filterNewDecisionItems,
@@ -85,13 +87,8 @@ export const meetingsProcessing = inngest.createFunction(
 
       const [failedMeeting] = await db
         .update(meetings)
-        .set({ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE })
-        .where(
-          and(
-            eq(meetings.id, event.data.event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
-        )
+        .set({ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE, updatedAt: new Date() })
+        .where(summaryRunWhere(event.data.event.data as SummaryProcessingEvent))
         .returning();
 
       if (failedMeeting) {
@@ -106,6 +103,16 @@ export const meetingsProcessing = inngest.createFunction(
   },
   { event: "meetings/processing" },
   async ({ event, step }) => {
+    const claim = await step.run("load-summary-claim", async () => {
+      const [meeting] = await db
+        .select({ summaryStyle: meetings.summaryStyle, regeneration: meetings.summaryRegeneration })
+        .from(meetings)
+        .where(summaryRunWhere(event.data as SummaryProcessingEvent));
+      return meeting ?? null;
+    });
+    if (!claim) return { skipped: true };
+
+    const template = getSummaryTemplate(event.data.summaryStyle ?? claim.summaryStyle);
     const response = await step.run("fetch-transcript", async () => {
       try {
         return await fetchTranscriptText(event.data.transcriptUrl, {
@@ -208,7 +215,7 @@ export const meetingsProcessing = inngest.createFunction(
     const summarizer = createAgent({
       name: "summarizer",
       system: buildMeetingAgentInstructions(
-        summarizerInstructions,
+        template.systemPrompt,
         promptMeetingName,
         promptMeetingAgenda
       ),
@@ -220,23 +227,24 @@ export const meetingsProcessing = inngest.createFunction(
         JSON.stringify(promptTranscript)
     );
 
-   const summaryText = validateSummary(output);
+    const summaryText = validateSummary(output);
     const completedMeeting = await step.run("save-summary", async () => {
       const [updated] = await db
         .update(meetings)
         .set({
           summary: summaryText,
+          summaryStyle: template.id,
           status: "completed",
+          updatedAt: new Date(),
         })
-        .where(
-          and(
-            eq(meetings.id, event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
-        )
+        .where(summaryRunWhere(event.data as SummaryProcessingEvent))
         .returning();
       return updated ?? null;
     });
+
+    // Regeneration updates only the summary; do not repeat post-meeting
+    // notifications or AI extraction for an unchanged transcript.
+    if (claim.regeneration || !completedMeeting) return { skippedPostProcessing: true };
 
     if (completedMeeting) {
       await step.run("emit-meeting-completed-webhook", async () => {
@@ -973,6 +981,7 @@ export const recurringMeetingInstanceGenerator = inngest.createFunction(
               agentId,
               name: item.name,
               agenda: item.agenda,
+              summaryStyle: item.summaryStyle,
               scheduledAt: occurrence.scheduledAt,
               seriesId: item.id,
               occurrenceKey: occurrence.occurrenceKey,

@@ -367,8 +367,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             updatedAt: Date;
             summary?: null;
             endedAt?: Date;
+            summaryRunId: string;
           } = {
             transcriptUrl: nextTranscriptUrl,
+            summaryRunId: eventId,
             status: "processing",
             updatedAt: now,
           };
@@ -410,7 +412,8 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
               and(
                 eq(meetings.id, targetId),
                 eq(meetings.status, "processing"),
-                eq(meetings.transcriptUrl, claimedTranscriptUrl)
+                eq(meetings.transcriptUrl, claimedTranscriptUrl),
+                eq(meetings.summaryRunId, eventId)
               )
             );
         },
@@ -423,6 +426,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             data: {
               meetingId: dispatchedMeetingId,
               transcriptUrl: dispatchedTranscriptUrl,
+              runId: eventId,
             },
           })
         );
