@@ -304,7 +304,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
         ))}
         {!data.agent && !isCompleted && <p>Agent deleted</p>}
         <MeetingAgenda agenda={data.agenda} />
-        <MeetingTasksBoard meetingId={meetingId} />
+        <MeetingTasksBoard meetingId={meetingId} workspaceRole={data.workspaceRole} />
         {isCancelled && <CancelledState />}
         {(isProcessing || isFailedProcessing) && (
           <ProcessingState

@@ -48,7 +48,7 @@ test("workspace migration backfills personal owners and real authorization guard
   const original = load.cache[key];
   load.cache[key] = Object.assign(new Module(key), { loaded: true, exports: { db: drizzle(pg) } });
   t.after(() => { if (original) load.cache[key] = original; else delete load.cache[key]; });
-  const { requireWorkspacePermission, requireMeetingPermission, ensurePersonalWorkspace } = load("../access") as typeof import("../access");
+  const { requireWorkspacePermission, requireMeetingPermission, ensurePersonalWorkspace, resolveMeetingLinkWorkspace } = load("../access") as typeof import("../access");
   assert.equal((await requireWorkspacePermission("bob", "org:team", "view")).role, "viewer");
   for (const permission of ["join", "create", "manage", "export", "delete", "members"] as const) {
     await assert.rejects(requireMeetingPermission("bob", "org:team", "shared-m", permission), { code: "FORBIDDEN" });
@@ -56,8 +56,20 @@ test("workspace migration backfills personal owners and real authorization guard
   assert.equal((await requireMeetingPermission("charlie", "org:team", "shared-m", "join")).meeting.id, "shared-m");
   await assert.rejects(requireMeetingPermission("charlie", "org:team", "m", "view"), { code: "NOT_FOUND" });
   await assert.rejects(requireWorkspacePermission("new", "org:team", "view"), { code: "FORBIDDEN" });
+  // Meeting links are scoped independently of the selected workspace; only
+  // current members are offered recovery, and the original query still fails
+  // until the workspace selection is changed.
+  assert.deepEqual(await resolveMeetingLinkWorkspace("alice", "org:team", "m"),
+    { status: "switch", workspaceId: "personal:alice", workspaceName: "Personal" });
+  assert.deepEqual(await resolveMeetingLinkWorkspace("bob", "personal:bob", "shared-m"),
+    { status: "switch", workspaceId: "org:team", workspaceName: "Team" });
+  assert.deepEqual(await resolveMeetingLinkWorkspace("alice", "personal:alice", "m"), { status: "ready" });
+  for (const id of ["shared-m", "missing"]) {
+    await assert.rejects(resolveMeetingLinkWorkspace("new", "personal:new", id), { code: "NOT_FOUND", message: "Meeting not found" });
+  }
   await pg.exec("DELETE FROM workspace_members WHERE workspace_id='org:team' AND user_id='charlie'");
   await assert.rejects(requireMeetingPermission("charlie", "org:team", "shared-m", "join"), { code: "FORBIDDEN" });
+  await assert.rejects(resolveMeetingLinkWorkspace("charlie", "personal:charlie", "shared-m"), { code: "NOT_FOUND" });
   await ensurePersonalWorkspace("new");
   assert.equal((await requireWorkspacePermission("new", "personal:new", "delete")).role, "owner");
   assert.equal(hasWorkspacePermission("viewer", "join"), false);
@@ -95,7 +107,11 @@ test("workspace migration backfills personal owners and real authorization guard
   const originalHeaders = load.cache[headersKey];
   let selected = "org:team";
   load.cache[headersKey] = Object.assign(new Module(headersKey), { loaded: true, exports: {
-    headers: async () => new Headers(), cookies: async () => ({ get: () => ({ value: selected }) }),
+    headers: async () => new Headers(),
+    cookies: async () => ({
+      get: () => ({ value: selected }),
+      set: (name: string, id: string) => { assert.equal(name, "integra-workspace"); selected = id; },
+    }),
   } });
   t.after(() => { if (originalHeaders) load.cache[headersKey] = originalHeaders; else delete load.cache[headersKey]; });
   const { createTRPCRouter, workspaceProcedure } = load("@/trpc/init") as typeof import("@/trpc/init");
@@ -106,6 +122,17 @@ test("workspace migration backfills personal owners and real authorization guard
     export: workspaceProcedure("export").mutation(({ ctx }) => ctx.workspace.id),
   });
   const caller = guardedRouter.createCaller({});
+  const { workspacesRouter } = load("../procedures") as typeof import("../procedures");
+  const workspaceCaller = workspacesRouter.createCaller({});
+  actor = "alice";
+  assert.equal(selected, "org:team");
+  await workspaceCaller.select({ id: "personal:alice" });
+  assert.equal(selected, "personal:alice");
+  assert.deepEqual(await resolveMeetingLinkWorkspace("alice", selected, "m"), { status: "ready" });
+  actor = "charlie";
+  await assert.rejects(workspaceCaller.select({ id: "org:team" }), { code: "FORBIDDEN" });
+  assert.equal(selected, "personal:alice");
+  selected = "org:team";
   actor = "bob";
   assert.equal(await caller.view(), "org:team");
   await assert.rejects(caller.join(), { code: "FORBIDDEN" });

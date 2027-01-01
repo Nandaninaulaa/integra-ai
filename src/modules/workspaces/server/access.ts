@@ -52,3 +52,22 @@ export function membershipExists(userId: string, workspaceId: string, permission
   const roles = (["owner", "admin", "member", "viewer"] as const).filter(role => hasWorkspacePermission(role, permission));
   return sql`exists (select 1 from workspace_members wm where wm.workspace_id = ${workspaceId} and wm.user_id = ${userId} and wm.role::text in (${sql.join(roles.map(role => sql`${role}`), sql`, `)}))`;
 }
+
+/**
+ * Resolve a meeting link independently of the selected workspace. A caller
+ * may learn the owning workspace only after its current view membership is
+ * checked. Missing meetings and inaccessible meetings are indistinguishable.
+ */
+export async function resolveMeetingLinkWorkspace(userId: string, selectedWorkspaceId: string, meetingId: string) {
+  try {
+    const workspace = await requireResourceMembership(userId, meetingId, "view");
+    return workspace.id === selectedWorkspaceId
+      ? { status: "ready" as const }
+      : { status: "switch" as const, workspaceId: workspace.id, workspaceName: workspace.name };
+  } catch (error) {
+    if (error instanceof TRPCError && (error.code === "FORBIDDEN" || error.code === "NOT_FOUND")) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
+    }
+    throw error;
+  }
+}

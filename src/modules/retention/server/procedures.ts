@@ -1,4 +1,5 @@
 import { personalWorkspaceId, requireMeetingPermission } from "@/modules/workspaces/server/access";
+import { hasWorkspacePermission } from "@/modules/workspaces/server/permissions";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, inArray, or, sql } from "drizzle-orm";
@@ -710,6 +711,7 @@ export const retentionRouter = createTRPCRouter({
 
     return {
       policy,
+      canRunSweep: hasWorkspacePermission(ctx.workspace.role, "delete"),
       eligibleCount: items.filter((i) => i.evaluation.action === "purge")
         .length,
       legalHoldCount: items.filter(

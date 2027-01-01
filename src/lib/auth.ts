@@ -28,7 +28,23 @@ export const auth = betterAuth({
       "/send-verification-email": { window: 60, max: 5 },
     },
   },
-  databaseHooks: { user: { create: { after: async (created) => { await ensurePersonalWorkspace(created.id); } } } },
+  databaseHooks: {
+    user: {
+      create: {
+        after: async (created) => {
+          // Better Auth has already inserted the user at this point but may
+          // not have created the credential account yet. Never strand the
+          // user if workspace provisioning fails. The first authenticated
+          // workspace access retries the idempotent transaction.
+          try {
+            await ensurePersonalWorkspace(created.id);
+          } catch {
+            console.error("[auth] Personal workspace provisioning failed; will retry on first access.");
+          }
+        },
+      },
+    },
+  },
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
       await sendAccountVerificationEmail(user.email, url);
