@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import OpenAI from "openai";
@@ -26,6 +27,10 @@ export async function getPreparationBrief(id: string, userId: string) {
 export async function generatePreparationBrief(id: string, userId: string, force: boolean) {
   const { row, context, hash } = await loadContext(id, userId);
   if (!force && row.meeting.preparationContextHash === hash && row.meeting.preparationBrief) return getPreparationBrief(id, userId);
+  const requestId = randomUUID();
+  const [claimed] = await db.update(meetings).set({ preparationRequestId: requestId })
+    .where(and(eq(meetings.id, id), eq(meetings.userId, userId), eq(meetings.status, "upcoming"))).returning({ id: meetings.id });
+  if (!claimed) throw new TRPCError({ code: "CONFLICT" });
   let brief: string;
   try {
     const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
@@ -37,14 +42,14 @@ export async function generatePreparationBrief(id: string, userId: string, force
   }
   const latest = await loadContext(id, userId);
   if (latest.hash !== hash) throw new TRPCError({ code: "CONFLICT", message: "Meeting context changed. Please retry." });
-  const [saved] = await db.update(meetings).set({ preparationBrief: brief, preparationContextHash: hash })
-    .where(and(eq(meetings.id, id), eq(meetings.userId, userId), eq(meetings.status, "upcoming"))).returning({ id: meetings.id });
+  const [saved] = await db.update(meetings).set({ preparationBrief: brief, preparationContextHash: hash, preparationRequestId: null })
+    .where(and(eq(meetings.id, id), eq(meetings.userId, userId), eq(meetings.status, "upcoming"), eq(meetings.preparationRequestId, requestId))).returning({ id: meetings.id });
   if (!saved) throw new TRPCError({ code: "CONFLICT" });
   return getPreparationBrief(id, userId);
 }
 
 export async function dismissPreparationBrief(id: string, userId: string) {
-  const [saved] = await db.update(meetings).set({ preparationBrief: null, preparationContextHash: null })
+  const [saved] = await db.update(meetings).set({ preparationBrief: null, preparationContextHash: null, preparationRequestId: null })
     .where(and(eq(meetings.id, id), eq(meetings.userId, userId), eq(meetings.status, "upcoming"))).returning({ id: meetings.id });
   if (!saved) throw new TRPCError({ code: "NOT_FOUND" });
   return { dismissed: true };
