@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { getPreparationBrief, generatePreparationBrief, dismissPreparationBrief } from "./preparation-brief";
 import { headers } from "next/headers";
 import { assertAgentChangeAllowed, meetingUpdateFields } from "@/lib/update-fields";
 import { z } from "zod";
@@ -218,8 +219,6 @@ const isUniqueViolation = (error: unknown) =>
   error !== null &&
   "code" in error &&
   (error as { code?: unknown }).code === "23505";
-
-import { getPreparationBrief, generatePreparationBrief, dismissPreparationBrief } from "./preparation-brief";
 
 export const meetingsRouter = createTRPCRouter({
   createSeries: protectedProcedure
@@ -1688,6 +1687,9 @@ export const meetingsRouter = createTRPCRouter({
               transcriptUrl: sql`null::text`.as("transcript_url"),
               recordingUrl: sql`null::text`.as("recording_url"),
               summary: sql`null::text`.as("summary"),
+              preparationBrief: sql`null::text`.as("preparation_brief"),
+              preparationRequestId: sql`null::text`.as("preparation_request_id"),
+              preparationContextHash: sql`null::text`.as("preparation_context_hash"),
               createdAt: sql`now()`.as("created_at"),
               updatedAt: sql`now()`.as("updated_at"),
               legalHold: sql`false`.as("legal_hold"),
